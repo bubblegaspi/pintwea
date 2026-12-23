@@ -538,8 +538,6 @@ fn la_resolucion_se_guarda_y_se_lee() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-fn con_borde(borde: Borde) -> [Ajuste; 4] {}
-
 fn con_borde(borde: Borde) -> [Ajuste; 5] {
     let centro = [0.0, 0.0];
     [
