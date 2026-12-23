@@ -11,6 +11,7 @@ const NEGRO: [u8; 4] = [0, 0, 0, 255];
 mod clonar;
 mod curvas;
 mod formatos;
+mod iconos;
 mod juntas;
 mod numeros;
 mod recuperar;
@@ -347,7 +348,7 @@ fn recorrer_toda_la_interfaz() {
         assert_eq!(t.state().herramienta, h);
         arrastrar(&mut t, &[(60.0, 60.0), (140.0, 120.0), (90.0, 150.0)]);
     }
-    for m in ["Archivo", "Editar", "Imagen", "Capas", "Ajustes", "Efectos", "Ver", "Ayuda"] {
+    for m in ["Archivo", "Editar", "Imagen", "Capas", "Ajustes", "Efectos", "Ver", "Configuración", "Ayuda"] {
         t.get_by_role_and_label(eframe::egui::Role::Button, m).click();
         t.run_steps(4);
         captura(&mut t, &format!("menu-{m}"));

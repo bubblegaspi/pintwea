@@ -1,5 +1,7 @@
 //! Los temas: colores de toda la interfaz. Lo que se dibuja a mano los saca de `Visuals`.
 use crate::app::{ACENTO, App};
+use crate::iconos::Glifo;
+use crate::iconos_menu::{self, Dibujo, icono};
 use eframe::egui::{self, Color32, Stroke, Ui, Visuals, vec2};
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -146,8 +148,8 @@ pub fn preparar(ctx: &egui::Context) {
 impl App {
     pub fn menu_configuracion(&mut self, ui: &mut Ui) {
         ui.menu_button("Configuración", |ui| {
-            ui.set_min_width(150.0);
-            ui.menu_button("Tema", |ui| {
+            iconos_menu::preparar(ui, 174.0);
+            ui.menu_button((icono(Glifo::Menu(Dibujo::Tema)), "Tema"), |ui| {
                 ui.set_min_width(130.0);
                 let tema = &mut self.memoria.ajustes.tema;
                 for t in Tema::TODOS {

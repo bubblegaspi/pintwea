@@ -1,5 +1,6 @@
 //! Iconos dibujados con lineas sobre una cuadricula de 20 x 20.
 use crate::herramientas::Herramienta;
+use crate::iconos_menu::{self, Dibujo};
 use eframe::egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, pos2, vec2};
 use nucleo::formas::TipoFigura;
 
@@ -196,11 +197,11 @@ pub enum Glifo {
     Opacidad,
     Mezcla,
     Nombre,
-    Ajuste,
     Curvas,
     Niveles,
     Efecto,
     Ruido { menos: bool },
+    Menu(Dibujo),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -234,7 +235,8 @@ pub fn de_paso(nombre: &str) -> Option<Glifo> {
         "Voltear horizontal" | "Voltear capa horizontal" => Voltear { horizontal: true },
         "Voltear vertical" | "Voltear capa vertical" => Voltear { horizontal: false },
         "Recortar" => Recortar,
-        "Cambiar tamaño" | "Tamaño del lienzo" => Medidas,
+        "Cambiar tamaño" => Escalar,
+        "Tamaño del lienzo" => Medidas,
         "Seleccionar todo" => De(Herramienta::SelRect),
         "Deseleccionar" => SelNada,
         "Invertir selección" => SelInvertida,
@@ -252,12 +254,23 @@ pub fn de_paso(nombre: &str) -> Option<Glifo> {
         "Opacidad de capa" => Opacidad,
         "Modo de mezcla" => Mezcla,
         "Renombrar capa" => Nombre,
-        "Brillo y contraste" | "Tono y saturación" | "Blanco y negro" | "Sepia" | "Invertir colores" => Ajuste,
-        "Fragmentos" | "Mediana" => De(Herramienta::Difuminar),
-        n if n.starts_with("Desenfoque") => De(Herramienta::Difuminar),
+        "Brillo y contraste" => Menu(Dibujo::BrilloContraste),
+        "Tono y saturación" => Menu(Dibujo::TonoSaturacion),
+        "Blanco y negro" => Menu(Dibujo::BlancoNegro),
+        "Sepia" => Menu(Dibujo::Sepia),
+        "Invertir colores" => Menu(Dibujo::Invertir),
+        "Desenfoque gaussiano" => Menu(Dibujo::Gaussiano),
+        "Desenfoque de movimiento" => Menu(Dibujo::Movimiento),
+        "Desenfoque radial" => Menu(Dibujo::Radial),
+        "Desenfoque de zoom" => Menu(Dibujo::Zoom),
+        "Desenfoque de lente" => Menu(Dibujo::Lente),
+        "Desenfoque de superficie" => Menu(Dibujo::Superficie),
+        "Mediana" => Menu(Dibujo::Mediana),
+        "Fragmentos" => Menu(Dibujo::Fragmentos),
         "Agregar ruido" => Ruido { menos: false },
         "Reducir ruido" => Ruido { menos: true },
-        "Enfocar" | "Pixelar" => Efecto,
+        "Enfocar" => Menu(Dibujo::Enfocar),
+        "Pixelar" => Menu(Dibujo::Pixelar),
         "Curvas" => Curvas,
         "Niveles" => Niveles,
         _ => return None,
@@ -287,6 +300,7 @@ pub fn glifo(p: &Painter, r: Rect, g: Glifo, c: Color32) {
     const MARCO: [(f32, f32); 5] = [(3.0, 4.0), (17.0, 4.0), (17.0, 16.0), (3.0, 16.0), (3.0, 4.0)];
     match g {
         Glifo::De(h) => herramienta(p, r, h, c),
+        Glifo::Menu(d) => iconos_menu::dibujar(p, r, d, c),
         Glifo::Figura(t) => crate::trazado::icono(p, r, t, c),
         Glifo::Pagina => {
             cerrada(&[(4.5, 2.5), (11.5, 2.5), (15.5, 6.5), (15.5, 17.5), (4.5, 17.5)], suave);
@@ -337,9 +351,16 @@ pub fn glifo(p: &Painter, r: Rect, g: Glifo, c: Color32) {
             linea(&[(13.0, 7.0), (7.0, 13.0)]);
         }
         Glifo::SelInvertida => {
-            p.rect_filled(Rect::from_min_max(q(3.0, 4.0), q(17.0, 16.0)), 0.0, suave);
+            // Lleno todo menos el hueco del medio.
+            for (a, b) in [
+                ((3.0, 4.0), (17.0, 7.5)),
+                ((3.0, 12.5), (17.0, 16.0)),
+                ((3.0, 7.5), (6.5, 12.5)),
+                ((13.5, 7.5), (17.0, 12.5)),
+            ] {
+                p.rect_filled(Rect::from_min_max(q(a.0, a.1), q(b.0, b.1)), 0.0, c.gamma_multiply(0.6));
+            }
             punteada(&MARCO);
-            punteada(&[(7.0, 8.0), (13.0, 8.0), (13.0, 12.0), (7.0, 12.0), (7.0, 8.0)]);
         }
         Glifo::SelSuave => {
             for (m, a) in [(0.0, 0.18), (2.0, 0.3), (4.0, 0.5)] {
@@ -392,12 +413,6 @@ pub fn glifo(p: &Painter, r: Rect, g: Glifo, c: Color32) {
             linea(&[(15.5, 3.0), (15.5, 17.0)]);
             linea(&[(13.5, 17.0), (17.5, 17.0)]);
         }
-        Glifo::Ajuste => {
-            for (y, x) in [(5.0, 13.0), (10.0, 6.5), (15.0, 11.5)] {
-                linea(&[(2.5, y), (17.5, y)]);
-                p.circle_filled(q(x, y), 2.4 * k, c);
-            }
-        }
         Glifo::Curvas => {
             linea(&MARCO);
             linea(&[(3.5, 16.5), (7.0, 15.0), (9.0, 12.0), (11.0, 8.0), (13.0, 5.0), (16.5, 3.5)]);
@@ -413,13 +428,28 @@ pub fn glifo(p: &Painter, r: Rect, g: Glifo, c: Color32) {
             }
         }
         Glifo::Ruido { menos } => {
-            linea(&MARCO);
-            for i in 0..24 {
-                // Puntos dispersos; al reducir, solo queda la mitad izquierda.
-                let (x, y) = (4.8 + (i % 6) as f32 * 2.1, 5.8 + (i / 6) as f32 * 2.8);
-                if (i * 7 + i / 6 * 3) % 5 < 3 && !(menos && x > 10.0) {
-                    p.rect_filled(Rect::from_min_size(q(x, y), vec2(1.7, 1.7) * k), 0.0, c);
-                }
+            // Granos sueltos; al reducir, la mitad derecha queda lisa.
+            const GRANOS: [(f32, f32); 14] = [
+                (3.0, 3.5),
+                (8.0, 2.5),
+                (5.5, 7.0),
+                (2.5, 11.0),
+                (8.0, 11.5),
+                (4.5, 15.0),
+                (9.0, 17.0),
+                (13.5, 3.0),
+                (17.0, 6.5),
+                (11.5, 7.5),
+                (14.5, 10.5),
+                (17.5, 13.5),
+                (12.0, 14.0),
+                (15.0, 17.0),
+            ];
+            for (x, y) in GRANOS.into_iter().filter(|g| !menos || g.0 < 10.0) {
+                p.circle_filled(q(x, y), 1.4 * k, c);
+            }
+            if menos {
+                cerrada(&[(11.0, 3.0), (17.5, 3.0), (17.5, 17.0), (11.0, 17.0)], suave);
             }
         }
         Glifo::Efecto => {

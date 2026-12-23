@@ -91,3 +91,30 @@ fn todas_las_herramientas() {
     }
     assert!(t.state_mut().p().doc.capa().pixeles().iter().all(|p| *p == BLANCO));
 }
+
+/// Los iconos de los menus se ven en todos los temas, y el de «Tema» tambien.
+#[test]
+fn iconos_de_los_menus_en_cada_tema() {
+    use crate::tema::Tema;
+    for tema in Tema::TODOS {
+        let mut t = abrir(300, 200);
+        t.state_mut().memoria.ajustes.tema = tema;
+        tema.aplicar(&t.ctx);
+        for (menu, opcion) in [("Efectos", "Pixelar…"), ("Ajustes", "Sepia"), ("Configuración", "Tema")] {
+            t.get_by_role_and_label(eframe::egui::Role::Button, menu).click();
+            t.run_steps(20);
+            let r = t.get_by_label_contains(opcion).rect();
+            captura(&mut t, &format!("menu-{menu}-{}", tema.clave()));
+            let img = t.render().unwrap();
+            let luz = |x: u32, y: u32| img.get_pixel(x, y).0[0] as i32;
+            let (x0, y0) = (r.left() as u32 + 4, r.top() as u32 + 3);
+            // El fondo de la fila, entre el borde y el icono.
+            let fondo = luz(x0 - 2, r.center().y as u32);
+            let icono = (x0..x0 + 20).flat_map(|x| (y0..y0 + 18).map(move |y| (x, y)));
+            let salto = icono.map(|(x, y)| (luz(x, y) - fondo).abs()).max().unwrap();
+            assert!(salto > 100, "{tema:?}, {menu}: el icono se distingue {salto}");
+            t.key_press(Key::Escape);
+            t.run_steps(4);
+        }
+    }
+}

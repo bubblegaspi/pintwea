@@ -5,6 +5,7 @@ use crate::elegir;
 use crate::graficas;
 use crate::herramientas::{Herramienta, Opciones};
 use crate::iconos;
+use crate::iconos_menu::{self, Dibujo, icono, preparar};
 use crate::jpg::Jpg;
 use crate::nueva::Nueva;
 use crate::numero::{self, MAX_PX};
@@ -930,7 +931,7 @@ impl App {
         let mut pegar_archivo = false;
         egui::MenuBar::new().ui(ui, |ui| {
             let mut op = |ui: &mut Ui, texto: &str, o: Orden| {
-                let mut b = egui::Button::new(texto);
+                let mut b = egui::Button::new((icono(iconos_menu::de_orden(o)), texto));
                 let atajo = match o {
                     Orden::Copiar => Some("Ctrl+C".to_string()),
                     Orden::Cortar => Some("Ctrl+X".to_string()),
@@ -945,11 +946,12 @@ impl App {
                 }
             };
             ui.menu_button("Archivo", |ui| {
-                ui.set_min_width(230.0);
+                preparar(ui, 254.0);
                 op(ui, "Nueva…", Orden::Nuevo);
                 op(ui, "Abrir…", Orden::Abrir);
                 self.menu_recientes(ui);
-                if ui.button("Importar como capa…").clicked() {
+                let importar = icono(iconos::Glifo::Menu(Dibujo::Importar));
+                if ui.button((importar, "Importar como capa…")).clicked() {
                     pegar_archivo = true;
                 }
                 ui.separator();
@@ -960,7 +962,7 @@ impl App {
                 op(ui, "Salir", Orden::Salir);
             });
             ui.menu_button("Editar", |ui| {
-                ui.set_min_width(250.0);
+                preparar(ui, 274.0);
                 op(ui, "Deshacer", Orden::Deshacer);
                 op(ui, "Rehacer", Orden::Rehacer);
                 ui.separator();
@@ -978,7 +980,7 @@ impl App {
                 op(ui, "Borrar selección", Orden::Borrar);
             });
             ui.menu_button("Imagen", |ui| {
-                ui.set_min_width(230.0);
+                preparar(ui, 254.0);
                 op(ui, "Recortar a la selección", Orden::Recortar);
                 op(ui, "Cambiar tamaño…", Orden::Redimensionar);
                 op(ui, "Tamaño del lienzo…", Orden::TamanoLienzo);
@@ -991,7 +993,7 @@ impl App {
                 op(ui, "Aplanar", Orden::Aplanar);
             });
             ui.menu_button("Capas", |ui| {
-                ui.set_min_width(230.0);
+                preparar(ui, 254.0);
                 op(ui, "Capa nueva", Orden::CapaNueva);
                 op(ui, "Duplicar capa", Orden::CapaDuplicar);
                 op(ui, "Eliminar capa", Orden::CapaBorrar);
@@ -1004,7 +1006,7 @@ impl App {
                 op(ui, "Voltear capa vertical", Orden::CapaVoltearV);
             });
             ui.menu_button("Ajustes", |ui| {
-                ui.set_min_width(190.0);
+                preparar(ui, 214.0);
                 op(ui, "Brillo y contraste…", Orden::Ajustar(Ajuste::BrilloContraste { brillo: 0.0, contraste: 0.0 }));
                 op(
                     ui,
@@ -1019,15 +1021,16 @@ impl App {
                 op(ui, "Invertir colores", Orden::Ajustar(Ajuste::Invertir));
             });
             ui.menu_button("Efectos", |ui| {
-                ui.set_min_width(190.0);
-                ui.menu_button("Desenfoques", |ui| {
-                    ui.set_min_width(220.0);
+                preparar(ui, 214.0);
+                let gota = icono(iconos::Glifo::De(Herramienta::Difuminar));
+                ui.menu_button((gota, "Desenfoques"), |ui| {
+                    preparar(ui, 244.0);
                     for a in ajustes::DESENFOQUES {
                         op(ui, &format!("{}…", a.nombre()), Orden::Ajustar(a));
                     }
                 });
-                ui.menu_button("Ruido", |ui| {
-                    ui.set_min_width(180.0);
+                ui.menu_button((icono(iconos::Glifo::Ruido { menos: false }), "Ruido"), |ui| {
+                    preparar(ui, 204.0);
                     for a in ajustes::RUIDOS {
                         op(ui, &format!("{}…", a.nombre()), Orden::Ajustar(a));
                     }
@@ -1037,17 +1040,20 @@ impl App {
                 op(ui, "Pixelar…", Orden::Ajustar(Ajuste::Pixelar { lado: 10 }));
             });
             ui.menu_button("Ver", |ui| {
-                ui.set_min_width(190.0);
+                preparar(ui, 214.0);
                 op(ui, "Acercar", Orden::ZoomMas);
                 op(ui, "Alejar", Orden::ZoomMenos);
                 op(ui, "Tamaño real", Orden::ZoomReal);
                 op(ui, "Ajustar a la ventana", Orden::ZoomAjustar);
                 ui.separator();
-                ui.checkbox(&mut self.op.iman, "Ajustar a los bordes");
+                iconos_menu::casilla(ui, &mut self.op.iman, "Ajustar a los bordes");
                 op(ui, "Pantalla completa", Orden::PantallaCompleta);
             });
             self.menu_configuracion(ui);
-            ui.menu_button("Ayuda", |ui| op(ui, "Atajos de teclado", Orden::Atajos));
+            ui.menu_button("Ayuda", |ui| {
+                preparar(ui, 190.0);
+                op(ui, "Atajos de teclado", Orden::Atajos);
+            });
         });
         if pegar_archivo {
             self.dialogo_abrir(ui.ctx(), true);
