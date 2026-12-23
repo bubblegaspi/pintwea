@@ -91,6 +91,7 @@ pub enum Orden {
     ZoomMenos,
     ZoomReal,
     ZoomAjustar,
+    PantallaCompleta,
     Atajos,
 }
 
@@ -98,7 +99,7 @@ const C: Modifiers = Modifiers::COMMAND;
 const CS: Modifiers = Modifiers::COMMAND.plus(Modifiers::SHIFT);
 
 /// Los que llevan Mayus van antes: el que es igual pero sin Mayus tambien aceptaria la tecla.
-const ATAJOS: [(Orden, Modifiers, Key); 33] = [
+const ATAJOS: [(Orden, Modifiers, Key); 34] = [
     (Orden::GuardarComo, CS, Key::S),
     (Orden::Rehacer, CS, Key::Z),
     (Orden::Recortar, CS, Key::X),
@@ -132,6 +133,7 @@ const ATAJOS: [(Orden, Modifiers, Key); 33] = [
     (Orden::Borrar, Modifiers::NONE, Key::Delete),
     (Orden::Rellenar, Modifiers::NONE, Key::Backspace),
     (Orden::Atajos, Modifiers::NONE, Key::F1),
+    (Orden::PantallaCompleta, Modifiers::NONE, Key::F11),
 ];
 
 /// Ajuste que se esta calculando en otro hilo.
@@ -560,11 +562,19 @@ impl App {
             Orden::ZoomMenos => self.p().vista.saltar_zoom(-1, None),
             Orden::ZoomReal => self.p().vista.poner_zoom(1.0, None),
             Orden::ZoomAjustar => self.p().vista.ajustar = true,
+            Orden::PantallaCompleta => {
+                let llena = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!llena));
+            }
             Orden::Atajos => self.dialogo = Some(Dialogo::Atajos),
         }
     }
 
     fn teclado(&mut self, ctx: &egui::Context) {
+        // F11 vale siempre, tambien con un dialogo abierto o escribiendo.
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F11)) {
+            self.ejecutar(ctx, Orden::PantallaCompleta);
+        }
         if self.dialogo.is_some() || self.capa_arrastrada.is_some() || ctx.text_edit_focused() {
             return;
         }
@@ -750,6 +760,8 @@ impl App {
                 op(ui, "Alejar", Orden::ZoomMenos);
                 op(ui, "Tamaño real", Orden::ZoomReal);
                 op(ui, "Ajustar a la ventana", Orden::ZoomAjustar);
+                ui.separator();
+                op(ui, "Pantalla completa", Orden::PantallaCompleta);
             });
             ui.menu_button("Ayuda", |ui| op(ui, "Atajos de teclado", Orden::Atajos));
         });
@@ -1404,6 +1416,7 @@ impl App {
                             ("Esc", "Cancelar o deseleccionar"),
                             ("Ctrl+Z / Ctrl+Y", "Deshacer / rehacer"),
                             ("Ctrl+C / X / V", "Copiar, cortar, pegar en capa nueva"),
+                            ("F11", "Pantalla completa"),
                             ("Ctrl+Mayús+N", "Capa nueva"),
                             ("Ctrl+M", "Fusionar hacia abajo"),
                             ("Ctrl+Mayús+X", "Recortar a la selección"),

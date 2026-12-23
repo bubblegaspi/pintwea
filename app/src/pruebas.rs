@@ -762,3 +762,24 @@ fn dialogos_de_ruido() {
     assert!(nombres.iter().all(|n| crate::iconos::de_paso(n).is_some()));
     captura(&mut t, "ruido-historial");
 }
+
+#[test]
+fn f11_pide_pantalla_completa() {
+    use eframe::egui::ViewportCommand;
+    let mut t = abrir(300, 200);
+    // Tambien con un dialogo abierto.
+    for dialogo in [false, true] {
+        if dialogo {
+            orden(&mut t, Orden::Nuevo);
+        }
+        t.key_down(Key::F11);
+        let mut pedidos = vec![];
+        for _ in 0..3 {
+            t.step();
+            pedidos.extend(t.output().viewport_output.values().flat_map(|v| v.commands.clone()));
+        }
+        t.key_up(Key::F11);
+        t.step();
+        assert_eq!(pedidos.iter().filter(|c| **c == ViewportCommand::Fullscreen(true)).count(), 1, "{pedidos:?}");
+    }
+}
