@@ -1,6 +1,6 @@
 //! Iconos dibujados con lineas sobre una cuadricula de 20 x 20.
 use crate::herramientas::Herramienta;
-use eframe::egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
+use eframe::egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, pos2, vec2};
 
 pub fn herramienta(p: &Painter, r: Rect, h: Herramienta, c: Color32) {
     let k = r.width() / 20.0;
@@ -135,6 +135,29 @@ pub fn ojo(p: &Painter, r: Rect, abierto: bool, c: Color32) {
     if abierto {
         p.add(Shape::line(arco(-1.0), s));
         p.circle_filled(q(10.0, 10.0), 2.4 * k, c);
+    }
+}
+
+/// Flecha curva de dos puntas.
+pub fn intercambiar(p: &Painter, r: Rect, c: Color32) {
+    let k = r.width() / 20.0;
+    let q = |x: f32, y: f32| r.min + vec2(x, y) * k;
+    let s = Stroke::new(1.5 * k.max(0.8), c);
+    let arco = (0..=12).map(|i| {
+        let t = i as f32 / 12.0 * std::f32::consts::FRAC_PI_2;
+        q(4.0 + 10.0 * t.sin(), 16.0 - 10.0 * t.cos())
+    });
+    p.add(Shape::line(arco.collect(), s));
+    p.add(Shape::line(vec![q(7.5, 2.5), q(4.0, 6.0), q(7.5, 9.5)], s));
+    p.add(Shape::line(vec![q(10.5, 12.5), q(14.0, 16.0), q(17.5, 12.5)], s));
+}
+
+/// Un cuadrado negro delante de uno blanco, como los colores de fabrica.
+pub fn negro_blanco(p: &Painter, r: Rect, c: Color32) {
+    let k = r.width() / 20.0;
+    for (x, relleno) in [(7.0, Color32::WHITE), (2.0, Color32::BLACK)] {
+        let q = Rect::from_min_size(r.min + vec2(x, x) * k, vec2(11.0, 11.0) * k);
+        p.rect(q, 0.0, relleno, Stroke::new(1.0, c), StrokeKind::Outside);
     }
 }
 

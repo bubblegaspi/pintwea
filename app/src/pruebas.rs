@@ -635,14 +635,21 @@ fn panel_de_color() {
     clic(&mut t, "Rueda de color", 0.5, 0.0, izq);
     let c = t.state().primario;
     assert!((c.h - 0.25).abs() < 0.01 && c.s > 0.99, "{} {}", c.h, c.s);
+    t.get_by_label("Más").click();
+    t.run_steps(3);
     clic(&mut t, "Verde", 0.0, 0.5, izq);
     assert_eq!(t.state().primario.px()[1], 0);
     // Editar el secundario no toca el primario.
     let antes = t.state().primario.px();
-    t.get_by_label_contains("Secundario").click();
+    t.get_by_label("Color secundario").click();
     t.run_steps(2);
+    // Las barras de abajo se alcanzan desplazando el panel.
+    t.get_by_label("Opacidad del color").scroll_to_me();
+    t.run_steps(20);
     clic(&mut t, "Opacidad del color", 0.0, 0.5, izq);
     assert_eq!((t.state().primario.px(), t.state().secundario.px()[3]), (antes, 0));
+    t.get_by_label("Rueda de color").scroll_to_me();
+    t.run_steps(20);
     t.get_by_label("Cuadro").click();
     t.run_steps(3);
     clic(&mut t, "Cuadro de color", 0.0, 0.0, izq);
@@ -975,4 +982,76 @@ fn borde_de_la_rueda_suavizado() {
             (-10..=10).map(|i| en(radio + i as f32 * 0.1)).any(|v| v > lleno / 10 && v < lleno * 9 / 10) as u32;
     }
     assert!(parciales >= 18, "el borde sigue cortado: {parciales} de 24");
+}
+
+/// Clic en un punto (de 0 a 1) del control con ese nombre.
+fn clic_en(t: &mut Harness<App>, n: &str, u: f32, v: f32, b: PointerButton) {
+    let r = t.get_by_label(n).rect();
+    let p = r.min + vec2(r.width() * u, r.height() * v);
+    t.event(Event::PointerMoved(p));
+    t.run_steps(2);
+    boton(t, p, b, true, Modifiers::NONE);
+    boton(t, p, b, false, Modifiers::NONE);
+    t.run_steps(2);
+}
+
+#[test]
+fn muestras_intercambio_y_blanco_y_negro() {
+    let mut t = abrir(300, 200);
+    let izq = PointerButton::Primary;
+    let colores = |t: &Harness<App>| (t.state().primario.px(), t.state().secundario.px());
+    // La esquina que las dos muestras comparten es del primario, que va encima.
+    clic_en(&mut t, "Color secundario", 0.8, 0.8, izq);
+    clic_en(&mut t, "Paleta", 2.5 / 16.0, 0.1, izq);
+    assert_eq!(colores(&t), (NEGRO, ROJO), "se edita el secundario");
+    clic_en(&mut t, "Paleta", 11.5 / 16.0, 0.1, PointerButton::Secondary);
+    let azul = [0, 0x26, 0xFF, 255];
+    assert_eq!(colores(&t), (azul, ROJO), "el clic derecho va al otro");
+    clic_en(&mut t, "Color primario", 0.9, 0.9, izq);
+    clic_en(&mut t, "Paleta", 0.5 / 16.0, 0.3, izq);
+    assert_eq!(colores(&t), (BLANCO, ROJO));
+    clic_en(&mut t, "Intercambiar colores", 0.5, 0.5, izq);
+    assert_eq!(colores(&t), (ROJO, BLANCO));
+    clic_en(&mut t, "Volver a blanco y negro", 0.5, 0.5, izq);
+    assert_eq!(colores(&t), (NEGRO, BLANCO));
+}
+
+#[test]
+fn vista_compacta_y_ampliada() {
+    let mut t = abrir(300, 200);
+    let barras = ["Rojo", "Verde", "Azul", "Tono", "Saturación", "Brillo del color", "Opacidad del color"];
+    let hay = |t: &Harness<App>, n: &str| t.query_by_label(n).is_some();
+    // Lo que queda por encima del titulo de capas se ve sin desplazarse.
+    let visible = |t: &Harness<App>, n: &str| {
+        let fin = t.get_all_by_label("Capas").map(|n| n.rect().top()).fold(0.0, f32::max);
+        t.get_by_label(n).rect().bottom() < fin
+    };
+    for n in ["Color primario", "Color secundario", "Intercambiar colores", "Volver a blanco y negro", "Más"] {
+        assert!(visible(&t, n), "{n}");
+    }
+    assert!(barras.iter().all(|n| !hay(&t, n)) && !hay(&t, "Cuadro"));
+    // Con colores ya usados, la paleta y los recientes entran enteros.
+    t.run_steps(2);
+    arrastrar(&mut t, &[(50.0, 50.0), (100.0, 50.0)]);
+    t.run_steps(2);
+    assert!(visible(&t, "Rueda de color") && visible(&t, "Paleta") && visible(&t, "Recientes"));
+    captura(&mut t, "compacta");
+    t.get_by_label("Más").click();
+    t.run_steps(3);
+    assert!(barras.iter().all(|n| hay(&t, n)) && hay(&t, "Cuadro") && !hay(&t, "Más"));
+    captura(&mut t, "ampliada");
+    // El codigo escrito a mano cambia el color.
+    t.get_by_label("#").click();
+    t.run_steps(2);
+    tecla(&mut t, Modifiers::COMMAND, Key::A);
+    t.event(Event::Text("FF000080".into()));
+    t.run_steps(3);
+    assert_eq!(t.state().primario.px(), [255, 0, 0, 128]);
+    t.get_by_label("Menos").click();
+    t.run_steps(3);
+    assert!(barras.iter().all(|n| !hay(&t, n)) && hay(&t, "Más"));
+    // En gris o negro no se pierde el tono.
+    t.state_mut().primario.h = 0.6;
+    t.state_mut().primario.poner([90, 90, 90, 255]);
+    assert_eq!(t.state().primario.h, 0.6);
 }

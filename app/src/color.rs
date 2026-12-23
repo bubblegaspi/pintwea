@@ -1,4 +1,5 @@
 //! Panel de color: rueda o cuadro, barras RGB, HSV y alfa, codigo hexadecimal y paleta.
+use crate::iconos;
 use eframe::egui::{self, Color32, Mesh, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2, pos2, vec2};
 use nucleo::Px;
 use std::f32::consts::TAU;
@@ -251,6 +252,8 @@ pub struct EstadoColor {
     /// Se esta editando el secundario.
     pub secundario: bool,
     cuadro: bool,
+    /// Muestra tambien las barras y el codigo.
+    mas: bool,
     hex: String,
     recientes: Vec<Px>,
 }
@@ -263,41 +266,64 @@ impl EstadoColor {
     }
 }
 
-pub fn panel(ui: &mut egui::Ui, a: &mut Tono, b: &mut Tono, e: &mut EstadoColor, cuadros: egui::TextureId) {
+/// Ancho de la columna de las muestras, a la izquierda de la rueda.
+const COLUMNA: f32 = 64.0;
+
+fn boton_icono(
+    ui: &mut egui::Ui,
+    r: Rect,
+    nombre: &str,
+    ayuda: &str,
+    dibujo: fn(&egui::Painter, Rect, Color32),
+) -> bool {
+    let resp = ui.interact(r, ui.scope_id().with(nombre), Sense::click()).on_hover_text(ayuda);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, nombre));
+    let estilo = ui.style().interact(&resp);
+    if resp.hovered() {
+        ui.painter().rect_filled(r, 3.0, estilo.weak_bg_fill);
+    }
+    dibujo(ui.painter(), r.shrink(2.0), estilo.fg_stroke.color);
+    resp.clicked()
+}
+
+/// Los dos colores superpuestos, con los botones de intercambiar y de volver a blanco y negro.
+fn par(ui: &mut egui::Ui, a: &mut Tono, b: &mut Tono, e: &mut EstadoColor, cuadros: egui::TextureId) {
+    let (r, _) = ui.allocate_exact_size(Vec2::splat(COLUMNA), Sense::hover());
+    let lado = Vec2::splat(38.0);
+    // El secundario va primero para que el primario quede encima, tambien al hacer clic.
+    for (sec, nombre, ayuda, esquina, c) in [
+        (true, "Color secundario", "Editar el color secundario", r.max - lado - Vec2::splat(2.0), b.px()),
+        (false, "Color primario", "Editar el color primario", r.min + Vec2::splat(2.0), a.px()),
+    ] {
+        let q = Rect::from_min_size(esquina, lado);
+        let resp = ui.interact(q, ui.scope_id().with(nombre), Sense::click()).on_hover_text(ayuda);
+        if resp.clicked() {
+            e.secundario = sec;
+        }
+        let elegido = e.secundario == sec;
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, elegido, nombre));
+        let p = ui.painter();
+        fondo_cuadros(p, q, cuadros);
+        p.rect(q, 0.0, c32(c), Stroke::new(1.0, Color32::from_gray(210)), StrokeKind::Inside);
+        if elegido {
+            p.rect_stroke(q, 1.0, Stroke::new(2.0, ui.visuals().selection.bg_fill), StrokeKind::Outside);
+        }
+    }
+    let esquina = Vec2::splat(22.0);
+    let arriba = Rect::from_min_size(pos2(r.right() - esquina.x, r.top()), esquina);
+    if boton_icono(ui, arriba, "Intercambiar colores", "Intercambiar primario y secundario (X)", iconos::intercambiar) {
+        std::mem::swap(a, b);
+    }
+    let abajo = Rect::from_min_size(pos2(r.left(), r.bottom() - esquina.y), esquina);
+    if boton_icono(ui, abajo, "Volver a blanco y negro", "Volver a blanco y negro", iconos::negro_blanco) {
+        a.poner([0, 0, 0, 255]);
+        b.poner([255; 4]);
+    }
+}
+
+/// Codigo hexadecimal y eleccion entre rueda y cuadro.
+fn codigo(ui: &mut egui::Ui, t: &mut Tono, e: &mut EstadoColor) {
     ui.horizontal(|ui| {
-        for (sec, nombre, c) in [(false, "Primario", a.px()), (true, "Secundario", b.px())] {
-            let elegido = e.secundario == sec;
-            let texto = egui::Button::selectable(elegido, format!("       {nombre}"));
-            let r = ui.add(texto).on_hover_text("Elegir cuál de los dos colores se edita");
-            let q = Rect::from_center_size(r.rect.left_center() + vec2(15.0, 0.0), vec2(16.0, 16.0));
-            fondo_cuadros(ui.painter(), q, cuadros);
-            ui.painter().rect(q, 0.0, c32(c), Stroke::new(1.0, Color32::from_gray(200)), StrokeKind::Inside);
-            if r.clicked() {
-                e.secundario = sec;
-            }
-        }
-        if ui.button("X").on_hover_text("Intercambiar (tecla X)").accessible_name("Intercambiar colores").clicked() {
-            std::mem::swap(a, b);
-        }
-        if ui.button("B/N").on_hover_text("Volver a negro y blanco").clicked() {
-            a.poner([0, 0, 0, 255]);
-            b.poner([255; 4]);
-        }
-    });
-    ui.add_space(3.0);
-    let t = if e.secundario { &mut *b } else { &mut *a };
-    let lado = (ui.available_width() * 0.46).clamp(118.0, 230.0);
-    ui.horizontal_top(|ui| {
-        ui.vertical(|ui| {
-            ui.set_width(lado);
-            if e.cuadro { cuadro(ui, lado, t) } else { rueda(ui, lado, t) }
-        });
-        ui.vertical(|ui| barras(ui, t, cuadros));
-    });
-    ui.horizontal(|ui| {
-        ui.selectable_value(&mut e.cuadro, false, "Rueda");
-        ui.selectable_value(&mut e.cuadro, true, "Cuadro");
-        ui.add_space(8.0);
         let l = ui.label("#");
         let id = ui.make_persistent_id("hex");
         if !ui.memory(|m| m.has_focus(id)) {
@@ -309,12 +335,52 @@ pub fn panel(ui: &mut egui::Ui, a: &mut Tono, b: &mut Tono, e: &mut EstadoColor,
         {
             t.poner(c);
         }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.selectable_value(&mut e.cuadro, true, "Cuadro");
+            ui.selectable_value(&mut e.cuadro, false, "Rueda");
+        });
     });
+}
+
+pub fn panel(ui: &mut egui::Ui, a: &mut Tono, b: &mut Tono, e: &mut EstadoColor, cuadros: egui::TextureId) {
+    let ancho = ui.available_width();
+    // La rueda se achica si hace falta para que la paleta y los recientes entren sin desplazarse.
+    let debajo = 5.0 * celda_de(ancho) + 34.0;
+    let lado = (ancho - COLUMNA - 6.0).min(ui.clip_rect().height() - debajo).clamp(110.0, 240.0);
+    ui.horizontal_top(|ui| {
+        ui.vertical(|ui| {
+            ui.set_width(COLUMNA);
+            par(ui, a, b, e, cuadros);
+            let cual = if e.secundario { "Secundario" } else { "Primario" };
+            ui.vertical_centered(|ui| ui.label(egui::RichText::new(cual).small().weak()));
+            ui.add_space(4.0);
+            let (texto, ayuda) = if e.mas {
+                ("Menos", "Ocultar las barras de color")
+            } else {
+                ("Más", "Mostrar RGB, HSV, opacidad y código")
+            };
+            if ui.add_sized([COLUMNA, 22.0], egui::Button::new(texto)).on_hover_text(ayuda).clicked() {
+                e.mas = !e.mas;
+            }
+        });
+        ui.add_space((ui.available_width() - lado).max(0.0) / 2.0);
+        let t = if e.secundario { &mut *b } else { &mut *a };
+        if e.cuadro { cuadro(ui, lado, t) } else { rueda(ui, lado, t) }
+    });
+    if e.mas {
+        let t = if e.secundario { &mut *b } else { &mut *a };
+        ui.scope(|ui| {
+            // Para que la barra de desplazamiento no tape los numeros.
+            ui.set_max_width(ui.available_width() - 8.0);
+            codigo(ui, t, e);
+            barras(ui, t, cuadros);
+        });
+    }
     ui.add_space(3.0);
     let colores: Vec<Px> = PALETA.iter().map(|c| [(c >> 16) as u8, (c >> 8) as u8, *c as u8, 255]).collect();
     let mut elegido = muestrario(ui, "Paleta", &colores, cuadros);
     if !e.recientes.is_empty() {
-        ui.weak("Usados hace poco");
+        ui.add_space(1.0);
         elegido = elegido.or(muestrario(ui, "Recientes", &e.recientes, cuadros));
     }
     if let Some((c, otro)) = elegido {
@@ -338,15 +404,22 @@ pub fn muestras(ui: &mut egui::Ui, a: Px, b: Px, cuadros: egui::TextureId) -> bo
     resp.clicked()
 }
 
+fn celda_de(ancho: f32) -> f32 {
+    (ancho / 16.0).min(30.0)
+}
+
 /// Cuadricula de colores. Devuelve el elegido y si fue con el boton derecho.
 fn muestrario(ui: &mut egui::Ui, nombre: &str, colores: &[Px], cuadros: egui::TextureId) -> Option<(Px, bool)> {
     const COL: usize = 16;
-    let lado = (ui.available_width() / COL as f32).min(26.0);
+    let lado = celda_de(ui.available_width());
     let tam = vec2(lado * COL as f32, lado * colores.len().div_ceil(COL) as f32);
     let (r, resp) = ui.allocate_exact_size(tam, Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, nombre));
     let celda = |i: usize| {
-        Rect::from_min_size(r.min + vec2((i % COL) as f32, (i / COL) as f32) * lado, vec2(lado, lado)).shrink(0.75)
+        // Bordes en puntos enteros para que las separaciones salgan parejas.
+        let (x, y) = ((i % COL) as f32, (i / COL) as f32);
+        let en = |x: f32, y: f32| r.min + (vec2(x, y) * lado).round();
+        Rect::from_min_max(en(x, y), en(x + 1.0, y + 1.0) - Vec2::splat(1.0))
     };
     let raton = resp.hover_pos();
     let mut sobre = None;
@@ -355,7 +428,7 @@ fn muestrario(ui: &mut egui::Ui, nombre: &str, colores: &[Px], cuadros: egui::Te
             fondo_cuadros(ui.painter(), celda(i), cuadros);
         }
         ui.painter().rect_filled(celda(i), 0.0, c32(*c));
-        if raton.is_some_and(|p| celda(i).expand(0.75).contains(p)) {
+        if raton.is_some_and(|p| celda(i).expand(1.0).contains(p)) {
             sobre = Some(*c);
             ui.painter().rect_stroke(celda(i), 0.0, Stroke::new(2.0, Color32::WHITE), StrokeKind::Inside);
         }
