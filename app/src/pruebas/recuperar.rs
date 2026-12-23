@@ -293,6 +293,7 @@ fn dejar_copia_junto(d: &Temporal, nombre: &str) {
     let antes = hallar(d, "copia").len();
     let mut t = sesion(d, rapido());
     esperar(&mut t, ofrece);
+    t.run_steps(3);
     t.get_by_label("Más tarde").click();
     t.run_steps(3);
     t.state_mut().p().nombre = nombre.into();
