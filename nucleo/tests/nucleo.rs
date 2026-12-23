@@ -1,4 +1,4 @@
-use nucleo::figuras::{self, Degradado, Forma};
+use nucleo::figuras::{self, Degradado};
 use nucleo::filtros::{Ajuste, Borde, Direccion};
 use nucleo::flotante::Flotante;
 use nucleo::trazo::{Punta, Tinta, Trazo};
@@ -173,29 +173,13 @@ fn pincel_difuminar_mezcla_el_borde() {
 }
 
 #[test]
-fn degradado_y_formas() {
+fn degradado() {
     let mut d = Documento::nuevo(100, 20, None);
     let base = d.capa().clone();
     let g = Degradado { desde: [0.0, 0.0], hasta: [100.0, 0.0], radial: false, c0: [0, 0, 0, 255], c1: BLANCO };
     figuras::degradado(d.capa_mut(), &base, None, g);
     assert!(d.capa().px(0, 5)[0] < 5 && d.capa().px(99, 5)[0] > 250);
     assert!(d.capa().px(50, 5)[0].abs_diff(128) < 3);
-    let mut d = Documento::nuevo(100, 100, None);
-    let base = d.capa().clone();
-    for elipse in [false, true] {
-        let f = Forma {
-            elipse,
-            desde: [80.0, 80.0],
-            hasta: [20.0, 20.0],
-            grosor: 4.0,
-            borde: Some(ROJO),
-            relleno: Some(AZUL),
-        };
-        figuras::forma(d.capa_mut(), &base, None, f);
-        assert_eq!(d.capa().px(50, 50), AZUL);
-        assert_eq!(d.capa().px(20, 50), ROJO);
-        assert_eq!(d.capa().px(10, 50), NADA);
-    }
 }
 
 #[test]

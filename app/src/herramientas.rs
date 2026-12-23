@@ -1,4 +1,6 @@
+use crate::trazado::Asa;
 use nucleo::flotante::Flotante;
+use nucleo::formas::{Geometria, Patron, TipoFigura};
 use nucleo::iman::Guias;
 use nucleo::trazo::Trazo;
 use nucleo::{Capa, Combinar, Mascara};
@@ -21,14 +23,13 @@ pub enum Herramienta {
     Cuentagotas,
     Clonar,
     Linea,
-    Rectangulo,
-    Elipse,
+    Figuras,
 }
 
 use Herramienta::*;
 
 impl Herramienta {
-    pub const TODAS: [Herramienta; 17] = [
+    pub const TODAS: [Herramienta; 16] = [
         SelRect,
         Mover,
         Lazo,
@@ -44,8 +45,7 @@ impl Herramienta {
         Cuentagotas,
         Clonar,
         Linea,
-        Rectangulo,
-        Elipse,
+        Figuras,
     ];
 
     pub fn nombre(self) -> &'static str {
@@ -65,8 +65,7 @@ impl Herramienta {
             Cuentagotas => "Cuentagotas",
             Clonar => "Tampón de clonar",
             Linea => "Línea",
-            Rectangulo => "Rectángulo",
-            Elipse => "Elipse",
+            Figuras => "Figuras",
         }
     }
 
@@ -83,7 +82,7 @@ impl Herramienta {
             Degradado => "G",
             Cuentagotas => "K",
             Clonar => "L",
-            Linea | Rectangulo | Elipse => "O",
+            Linea | Figuras => "O",
         }
     }
 
@@ -105,7 +104,7 @@ impl Herramienta {
             Clonar => "Ctrl+clic elige de dónde copiar; después pinta. [ y ] cambian el tamaño.",
             Cuentagotas => "Clic izquierdo o derecho para tomar el color primario o secundario.",
             Linea => "Arrastra para trazar una recta. Mayús fija el ángulo.",
-            Rectangulo | Elipse => "Arrastra para dibujar. Mayús mantiene la proporción.",
+            Figuras => "Arrastra para dibujar. Mayús mantiene la proporción.",
         }
     }
 
@@ -114,7 +113,7 @@ impl Herramienta {
     }
 
     pub fn usa_color(self) -> bool {
-        matches!(self, Pincel | Lapiz | Bote | Degradado | Linea | Rectangulo | Elipse)
+        matches!(self, Pincel | Lapiz | Bote | Degradado | Linea | Figuras)
     }
 
     /// Herramientas con punta redonda de tamano ajustable.
@@ -133,14 +132,42 @@ pub enum Agarre {
 
 /// Lo que esta pasando mientras el boton sigue apretado.
 pub enum Accion {
-    Trazo { trazo: Trazo, lapiz: bool, nombre: &'static str },
-    Linea { trazo: Trazo, desde: [f32; 2] },
-    Forma { base: Capa, desde: [f32; 2], secundario: bool },
-    Degradado { base: Capa, desde: [f32; 2], secundario: bool },
-    Seleccion { puntos: Vec<[f32; 2]>, modo: Combinar },
-    Mover { agarre: Agarre, inicio: [f32; 2], original: Box<Flotante>, movido: bool, guias: Guias },
+    Trazo {
+        trazo: Trazo,
+        lapiz: bool,
+        nombre: &'static str,
+    },
+    Linea {
+        trazo: Trazo,
+        desde: [f32; 2],
+    },
+    /// Se arrastra algo de la figura sin fijar (ver `trazado`).
+    Figura {
+        asa: Asa,
+        inicio: [f32; 2],
+        original: Geometria,
+        guias: Guias,
+    },
+    Degradado {
+        base: Capa,
+        desde: [f32; 2],
+        secundario: bool,
+    },
+    Seleccion {
+        puntos: Vec<[f32; 2]>,
+        modo: Combinar,
+    },
+    Mover {
+        agarre: Agarre,
+        inicio: [f32; 2],
+        original: Box<Flotante>,
+        movido: bool,
+        guias: Guias,
+    },
     Mano,
-    Gotero { secundario: bool },
+    Gotero {
+        secundario: bool,
+    },
 }
 
 /// Ultimo clic de la varita, para poder cambiar la tolerancia despues.
@@ -167,6 +194,11 @@ pub struct Opciones {
     pub a_transparente: bool,
     pub con_borde: bool,
     pub con_relleno: bool,
+    pub figura: TipoFigura,
+    pub patron: Patron,
+    /// De las esquinas redondeadas.
+    pub radio: f32,
+    pub puntas: u32,
     /// Ajustar a bordes y angulos al mover y transformar.
     pub iman: bool,
 }
@@ -188,6 +220,10 @@ impl Default for Opciones {
             a_transparente: false,
             con_borde: true,
             con_relleno: false,
+            figura: Default::default(),
+            patron: Default::default(),
+            radio: 20.0,
+            puntas: 5,
             iman: true,
         }
     }

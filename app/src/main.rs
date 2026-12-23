@@ -13,6 +13,7 @@ mod pruebas;
 #[cfg(target_os = "linux")]
 mod soltar;
 mod traer;
+mod trazado;
 mod vista;
 
 use eframe::egui;

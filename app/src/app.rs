@@ -313,6 +313,7 @@ impl App {
 
     pub fn guardar(&mut self, ctx: &egui::Context, como: bool) {
         let p = self.p();
+        p.fijar_figura();
         p.cancelar();
         let (id, paso, doc) = (p.id, p.hist.id(), p.doc.clone());
         let con_capas = doc.capas.len() > 1;
@@ -483,6 +484,7 @@ impl App {
     }
 
     fn pedir_cerrar(&mut self, id: u64) {
+        self.pestanas.iter_mut().filter(|p| p.id == id).for_each(Pestana::fijar_figura);
         if self.pestanas.iter().any(|p| p.id == id && p.hist.modificado()) {
             self.dialogo = Some(Dialogo::Cerrar(id));
         } else {
@@ -770,7 +772,7 @@ impl App {
             (Key::G, &[Degradado]),
             (Key::K, &[Cuentagotas]),
             (Key::L, &[Clonar]),
-            (Key::O, &[Linea, Rectangulo, Elipse]),
+            (Key::O, &[Linea, Figuras]),
         ] {
             if pulsada(k) {
                 self.cambiar_herramienta(rueda(self.herramienta, v));
@@ -785,6 +787,9 @@ impl App {
         }
         if pulsada(Key::CloseBracket) {
             self.op.diametro = (self.op.diametro + paso).min(500.0);
+        }
+        if pulsada(Key::Enter) {
+            self.p().fijar_figura();
         }
         if pulsada(Key::Escape) && !self.p().cancelar() {
             if self.herramienta == Mover && self.p().flotante.is_some() {
@@ -938,9 +943,8 @@ impl App {
             ui.label(RichText::new(h.nombre()).strong());
             ui.separator();
             let op = &mut self.op;
-            let con_forma = matches!(h, Herramienta::Rectangulo | Herramienta::Elipse);
-            if h.es_pincel() || (con_forma && op.con_borde) {
-                let l = ui.label(if con_forma { "Grosor" } else { "Tamaño" });
+            if h.es_pincel() {
+                let l = ui.label("Tamaño");
                 ui.add(Slider::new(&mut op.diametro, 1.0..=500.0).logarithmic(true).fixed_decimals(0).suffix(" px"))
                     .labelled_by(l.id);
             }
@@ -978,14 +982,7 @@ impl App {
                     ui.selectable_value(&mut op.a_transparente, false, "Primario a secundario");
                     ui.selectable_value(&mut op.a_transparente, true, "Primario a transparente");
                 }
-                Herramienta::Rectangulo | Herramienta::Elipse => {
-                    for (n, b, r) in [("Borde", true, false), ("Relleno", false, true), ("Borde y relleno", true, true)]
-                    {
-                        if ui.selectable_label((op.con_borde, op.con_relleno) == (b, r), n).clicked() {
-                            (op.con_borde, op.con_relleno) = (b, r);
-                        }
-                    }
-                }
+                Herramienta::Figuras => crate::trazado::opciones(ui, op),
                 Herramienta::Mover => {
                     if let Some(f) = &self.pestanas[self.actual].flotante {
                         let t = |i: usize, n: usize| (f.escala[i].abs() * n as f32).round();
@@ -1038,6 +1035,7 @@ impl App {
             });
         });
         if let Some(i) = ir {
+            self.p().fijar_figura();
             self.p().cancelar();
             self.actual = i;
             self.renombrando = None;
@@ -1100,6 +1098,9 @@ impl App {
         let dibujando = self.pestanas[i].accion.is_some() || self.dialogo.is_some();
         self.refrescar_miniaturas(ui.ctx(), dibujando);
         let p = &mut self.pestanas[i];
+        if ui.input(|i| i.pointer.any_pressed()) && ui.rect_contains_pointer(ui.max_rect()) {
+            p.fijar_figura();
+        }
         let activa = p.doc.activa;
         let mut registrar = None;
         ui.horizontal(|ui| {
@@ -1386,6 +1387,10 @@ impl App {
                             ui.ctx().request_repaint_after(Duration::from_secs(1));
                             RichText::new(s).color(Color32::from_rgb(250, 200, 110))
                         }
+                        None if self.pestanas[i].ajustando() => RichText::new(
+                            "Ajusta con los tiradores. Enter la fija, Esc la quita; otra figura también la fija.",
+                        )
+                        .weak(),
                         None => RichText::new(self.herramienta.ayuda()).weak(),
                     };
                     ui.add(egui::Label::new(texto).truncate());
@@ -1721,7 +1726,10 @@ impl eframe::App for App {
         self.recibir();
         if ctx.input(|i| i.viewport().close_requested())
             && !self.salir
-            && self.pestanas.iter().any(|p| p.hist.modificado())
+            && self.pestanas.iter_mut().fold(false, |m, p| {
+                p.fijar_figura();
+                m | p.hist.modificado()
+            })
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             // Un ajuste a medias se descarta antes de preguntar.
@@ -1730,6 +1738,12 @@ impl eframe::App for App {
                 self.p().doc.capa_mut().bloques = base.bloques;
             }
             self.dialogo = Some(Dialogo::Salir);
+        }
+        // Una figura sin fijar no se queda atras en otra pestana.
+        for (i, p) in self.pestanas.iter_mut().enumerate() {
+            if i != self.actual {
+                p.fijar_figura();
+            }
         }
         self.teclado(&ctx);
         let soltados: Vec<_> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_owned()).collect());
@@ -1784,7 +1798,7 @@ impl eframe::App for App {
             let p = &mut self.pestanas[self.actual];
             let paso = p.hist.id();
             let s = p.ui(ui, &ent);
-            let usado = p.hist.id() != paso && self.herramienta.usa_color();
+            let usado = (s.usado || p.hist.id() != paso) && self.herramienta.usa_color();
             if usado {
                 self.color.usar(self.primario.px());
             }

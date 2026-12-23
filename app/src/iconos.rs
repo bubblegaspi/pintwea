@@ -1,6 +1,7 @@
 //! Iconos dibujados con lineas sobre una cuadricula de 20 x 20.
 use crate::herramientas::Herramienta;
 use eframe::egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, pos2, vec2};
+use nucleo::formas::TipoFigura;
 
 pub fn herramienta(p: &Painter, r: Rect, h: Herramienta, c: Color32) {
     let k = r.width() / 20.0;
@@ -112,9 +113,9 @@ pub fn herramienta(p: &Painter, r: Rect, h: Herramienta, c: Color32) {
             linea(&[(3.0, 17.0), (17.0, 17.0)]);
         }
         Linea => linea(&[(3.5, 16.5), (16.5, 3.5)]),
-        Rectangulo => cerrada(&[(3.0, 5.0), (17.0, 5.0), (17.0, 15.0), (3.0, 15.0)], suave),
-        Elipse => {
-            p.add(Shape::convex_polygon(ovalo(10.0, 10.0, 7.5, 5.5), suave, s));
+        Figuras => {
+            cerrada(&[(2.5, 3.0), (11.5, 3.0), (11.5, 12.0), (2.5, 12.0)], suave);
+            p.add(Shape::convex_polygon(ovalo(12.5, 12.5, 5.0, 5.0), suave, s));
         }
         Mano => {
             cerrada(&[(5.5, 10.0), (15.5, 9.0), (15.0, 14.0), (13.0, 17.5), (8.5, 17.5)], suave);
@@ -172,6 +173,7 @@ pub fn negro_blanco(p: &Painter, r: Rect, c: Color32) {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Glifo {
     De(Herramienta),
+    Figura(TipoFigura),
     Pagina,
     Carpeta,
     Pegar,
@@ -209,6 +211,9 @@ pub fn de_paso(nombre: &str) -> Option<Glifo> {
     use Glifo::*;
     if let Some(h) = Herramienta::TODAS.into_iter().find(|h| h.nombre() == nombre) {
         return Some(De(h));
+    }
+    if let Some(t) = TipoFigura::TODAS.into_iter().find(|t| t.nombre() == nombre) {
+        return Some(Figura(t));
     }
     Some(match nombre {
         "Nueva imagen" => Pagina,
@@ -273,6 +278,7 @@ pub fn glifo(p: &Painter, r: Rect, g: Glifo, c: Color32) {
     const MARCO: [(f32, f32); 5] = [(3.0, 4.0), (17.0, 4.0), (17.0, 16.0), (3.0, 16.0), (3.0, 4.0)];
     match g {
         Glifo::De(h) => herramienta(p, r, h, c),
+        Glifo::Figura(t) => crate::trazado::icono(p, r, t, c),
         Glifo::Pagina => {
             cerrada(&[(4.5, 2.5), (11.5, 2.5), (15.5, 6.5), (15.5, 17.5), (4.5, 17.5)], suave);
             linea(&[(11.5, 2.5), (11.5, 6.5), (15.5, 6.5)]);
