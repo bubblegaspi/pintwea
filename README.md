@@ -20,3 +20,9 @@ Las capas se guardan en `.ora` (OpenRaster, lo abren GIMP y Krita). PNG, JPG, We
 Cada capa son bloques de 64×64 en `Arc`. Copiar el documento copia punteros, así que un paso del
 historial solo ocupa lo que cambió, y la vista sabe qué redibujar comparando punteros (`Documento::mismo_bloque`).
 Los trazos pintan siempre sobre la capa original con la cobertura acumulada: repasar una zona no suma opacidad.
+
+Arrastrar desde otros programas: winit no lo soporta en Wayland, así que `app/src/soltar.rs` escucha al compositor con
+su propia cola de eventos sobre la misma conexión. El portapapeles también lo maneja la app (`app/src/traer.rs`), porque
+egui solo entiende texto e imágenes, no archivos copiados.
+
+La fuente es Inter (`app/assets/`, licencia SIL OFL).
