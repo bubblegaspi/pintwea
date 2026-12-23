@@ -3,7 +3,7 @@ use crate::herramientas::{Accion, Agarre, Herramienta, Opciones, UltimaVarita};
 use crate::vista::{Texturas, Vista};
 use eframe::egui::{
     self, Color32, ColorImage, CursorIcon, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, Rect, Sense,
-    Shape, Stroke, vec2,
+    Shape, Stroke, TextureHandle, TextureOptions, vec2,
 };
 use nucleo::figuras::{self, Degradado, Forma};
 use nucleo::flotante::Flotante;
@@ -29,6 +29,8 @@ pub struct Pestana {
     pub cursor: Option<[f32; 2]>,
     pasos_rueda: f32,
     caja: Option<(Arc<Mascara>, Option<Area>)>,
+    /// Vista previa para la pestana y el paso del historial que muestra.
+    miniatura: Option<(u64, TextureHandle)>,
 }
 
 /// Lo que necesita saber una herramienta para trabajar.
@@ -66,6 +68,7 @@ impl Pestana {
             cursor: None,
             pasos_rueda: 0.0,
             caja: None,
+            miniatura: None,
         }
     }
 
@@ -127,6 +130,23 @@ impl Pestana {
         self.soltar();
         self.doc.agrandar(w, h, relleno);
         self.vista.ajustar = true;
+    }
+
+    /// Como se ve la imagen entera. Solo se rehace cuando hay un paso nuevo en el historial.
+    pub fn miniatura(&mut self, ctx: &egui::Context) -> &TextureHandle {
+        let id = self.hist.id();
+        if self.miniatura.as_ref().is_none_or(|m| m.0 != id) {
+            let d = self.hist.actual();
+            let img = miniatura(d.w, d.h, [104.0, 72.0], |x, y| d.color_en(x, y));
+            match &mut self.miniatura {
+                Some(m) => {
+                    m.0 = id;
+                    m.1.set(img, TextureOptions::LINEAR);
+                }
+                m => *m = Some((id, ctx.load_texture("pestana", img, TextureOptions::LINEAR))),
+            }
+        }
+        &self.miniatura.as_ref().unwrap().1
     }
 
     pub fn pegar(&mut self, w: usize, h: usize, pix: Vec<Px>) {

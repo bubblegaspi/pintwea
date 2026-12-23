@@ -1409,3 +1409,32 @@ fn pegar_algo_mas_grande_que_el_lienzo() {
     assert!(t.state().dialogo.is_none());
     assert_eq!((tam(&mut t), t.state_mut().p().doc.capas.len()), ((300, 200), 2));
 }
+
+#[test]
+fn pestanas_con_vista_previa() {
+    let mut t = abrir(300, 200);
+    let a = t.state_mut();
+    a.agregar(
+        "vertical con un nombre larguisimo que no entra.png".into(),
+        None,
+        Documento::nuevo(200, 900, Some(ROJO)),
+    );
+    a.agregar("transparente".into(), None, Documento::nuevo(400, 300, None));
+    t.run_steps(3);
+    t.state_mut().op.diametro = 60.0;
+    arrastrar(&mut t, &[(50.0, 50.0), (350.0, 250.0)]);
+    t.run_steps(2);
+    captura(&mut t, "pestanas");
+    t.get_by_label("prueba").click();
+    t.run_steps(3);
+    assert_eq!(t.state().actual, 0);
+    t.get_by_label("Cerrar prueba").click();
+    t.run_steps(3);
+    assert_eq!(t.state().pestanas.len(), 2);
+    t.get_by_label("transparente •").click();
+    t.run_steps(3);
+    assert_eq!(t.state_mut().p().nombre, "transparente");
+    t.get_by_label("Cerrar transparente").click();
+    t.run_steps(3);
+    assert!(matches!(t.state().dialogo, Some(Dialogo::Cerrar(_))), "con cambios se pregunta");
+}

@@ -187,6 +187,8 @@ pub struct App {
     miniaturas: Vec<(Capa, TextureHandle)>,
     pub dialogo: Option<Dialogo>,
     renombrando: Option<(usize, String)>,
+    /// La ultima pestana que se desplazo hasta quedar a la vista.
+    pestana_vista: u64,
     capa_arrastrada: Option<usize>,
     calculo: Option<Calculo>,
     calculos: u64,
@@ -223,6 +225,7 @@ impl App {
             miniaturas: vec![],
             dialogo: None,
             renombrando: None,
+            pestana_vista: 0,
             capa_arrastrada: None,
             calculo: None,
             calculos: 0,
@@ -1006,20 +1009,24 @@ impl App {
 
     fn barra_pestanas(&mut self, ui: &mut Ui) {
         let (mut ir, mut cerrar) = (None, None);
+        // La rueda del mouse recorre las pestanas.
+        ui.style_mut().always_scroll_the_only_direction = true;
+        let (actual, cuadros) = (self.actual, self.texturas.cuadros.id());
+        let nueva = std::mem::replace(&mut self.pestana_vista, self.pestanas[actual].id) != self.pestana_vista;
         egui::ScrollArea::horizontal().show(ui, |ui| {
             ui.horizontal(|ui| {
-                for (i, p) in self.pestanas.iter().enumerate() {
-                    let punto = if p.hist.modificado() { " •" } else { "" };
-                    let r = ui.selectable_label(i == self.actual, format!("{}{punto}", p.nombre));
-                    if r.clicked() {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for (i, p) in self.pestanas.iter_mut().enumerate() {
+                    let (r, clic, cierra) = pestana(ui, p, i == actual, cuadros);
+                    if clic {
                         ir = Some(i);
                     }
-                    if ui.add(egui::Button::new("×").frame(false)).on_hover_text("Cerrar imagen").clicked()
-                        || r.middle_clicked()
-                    {
+                    if cierra {
                         cerrar = Some(p.id);
                     }
-                    ui.add_space(6.0);
+                    if i == actual && nueva {
+                        ui.scroll_to_rect(r, None);
+                    }
                 }
             });
         });
@@ -1849,6 +1856,63 @@ fn voltear_capa(d: &mut Documento, horizontal: bool) -> bool {
 /// Tamano que necesita el lienzo para que entre todo.
 fn medida_con(d: &Documento, v: &[Traida]) -> [usize; 2] {
     v.iter().fold([d.w, d.h], |[w, h], t| [w.max(t.doc.w), h.max(t.doc.h)])
+}
+
+/// Pestana de una imagen: vista previa, nombre y boton de cerrar. Devuelve si se eligio y si se cerro.
+fn pestana(ui: &mut Ui, p: &mut Pestana, activa: bool, cuadros: egui::TextureId) -> (Rect, bool, bool) {
+    const ALTO: f32 = 44.0;
+    const MARGEN: f32 = 5.0;
+    let tex = p.miniatura(ui.ctx());
+    let (id, tam) = (tex.id(), tex.resolution_vec2() / 2.0);
+    let color = if activa { ui.visuals().strong_text_color() } else { ui.visuals().text_color() };
+    let punto = if p.hist.modificado() { " •" } else { "" };
+    let mut texto = egui::text::LayoutJob::simple_singleline(p.nombre.clone(), egui::FontId::proportional(13.0), color);
+    texto.wrap = egui::text::TextWrapping::truncate_at_width(150.0);
+    let nombre = ui.fonts_mut(|f| f.layout_job(texto));
+    let marca = ui.painter().layout_no_wrap(punto.into(), egui::FontId::proportional(13.0), color);
+    // Las verticales no dejan la pestana demasiado angosta.
+    let hueco = tam.x.max(28.0);
+    let ancho = MARGEN + hueco + 8.0 + nombre.size().x + marca.size().x + 6.0 + 18.0 + MARGEN;
+    let (r, resp) = ui.allocate_exact_size(vec2(ancho, ALTO), Sense::click());
+    let titulo = format!("{}{punto}", p.nombre);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, activa, &titulo));
+    let pinta = ui.painter().clone();
+    if activa || resp.hovered() {
+        pinta.rect_filled(r, 4.0, Color32::from_gray(if activa { 62 } else { 50 }));
+    }
+    if activa {
+        pinta.rect_filled(Rect::from_min_max(r.left_bottom() - vec2(0.0, 2.0), r.right_bottom()), 0.0, ACENTO);
+    }
+    let medio = r.center().y - if activa { 1.0 } else { 0.0 };
+    let m = Rect::from_center_size(egui::pos2(r.left() + MARGEN + hueco / 2.0, medio), tam);
+    let mut fondo = egui::Mesh::with_texture(cuadros);
+    fondo.add_rect_with_uv(m, Rect::from_min_size(egui::Pos2::ZERO, m.size() / 10.0), Color32::WHITE);
+    pinta.add(egui::Shape::mesh(fondo));
+    pinta.image(id, m, Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), Color32::WHITE);
+    pinta.rect_stroke(m, 0.0, Stroke::new(1.0, Color32::from_gray(95)), egui::StrokeKind::Outside);
+    let x = r.left() + MARGEN + hueco + 8.0;
+    let y = medio - nombre.size().y / 2.0;
+    let fin = x + nombre.size().x;
+    pinta.galley(egui::pos2(x, y), nombre, color);
+    pinta.galley(egui::pos2(fin, y), marca, color);
+
+    let c = Rect::from_center_size(egui::pos2(r.right() - MARGEN - 9.0, medio), vec2(18.0, 18.0));
+    let x = ui.interact(c, resp.id.with("cerrar"), Sense::click());
+    x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Cerrar {}", p.nombre)));
+    if x.hovered() {
+        pinta.rect_filled(c, 3.0, Color32::from_gray(85));
+    }
+    let v = ui.style().interact(&x).fg_stroke;
+    let q = c.shrink(5.5);
+    pinta.line_segment([q.left_top(), q.right_bottom()], Stroke::new(1.3, v.color));
+    pinta.line_segment([q.right_top(), q.left_bottom()], Stroke::new(1.3, v.color));
+    let cierra = x.on_hover_text("Cerrar imagen").clicked() || resp.middle_clicked();
+    let clic = resp.clicked();
+    resp.on_hover_ui(|ui| {
+        ui.label(p.ruta.as_ref().map_or(p.nombre.clone(), |r| r.display().to_string()));
+        ui.label(RichText::new(format!("{} × {} px", p.doc.w, p.doc.h)).weak());
+    });
+    (r, clic && !cierra, cierra)
 }
 
 fn titulo_fallo(accion: &str, fallos: &[Fallo]) -> String {
