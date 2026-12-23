@@ -854,3 +854,98 @@ fn se_reajusta_con_la_ventana_hasta_que_se_cambia_el_zoom() {
     t.run_steps(3);
     assert_eq!(zoom(&mut t), 0.4);
 }
+
+fn iman_al_mover_girar_y_estirar() {
+    let mut t = abrir(400, 300);
+    t.state_mut().herramienta = H::Mover;
+    t.state_mut().p().pegar(100, 60, vec![ROJO; 6000]);
+    t.run_steps(3);
+    let flotante = |t: &mut Harness<App>| t.state_mut().p().flotante.clone().unwrap();
+    let inicial = flotante(&mut t).limites();
+    let deshacer = |t: &mut Harness<App>| {
+        orden(t, Orden::Deshacer);
+        t.state_mut().p().pegar(100, 60, vec![ROJO; 6000]);
+        t.run_steps(3);
+        assert_eq!(t.state_mut().p().flotante.as_ref().unwrap().limites(), inicial);
+    };
+    let [[x0, x1], [y0, y1]] = inicial;
+    let centro = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+    // Deja el borde izquierdo a `x` y el de arriba a `y`.
+    let a = |x: f32, y: f32| (centro.0 + x - x0, centro.1 + y - y0);
+
+    for zoom in [0.5, 1.0, 4.0] {
+        t.state_mut().p().vista.poner_zoom(zoom, None);
+        t.state_mut().p().vista.centro = [200.0, 150.0];
+        t.run_steps(2);
+        // A 5 puntos de pantalla se pega; a 12 queda donde se deja.
+        let (cerca, lejos) = ((5.0 / zoom as f32).round(), (12.0 / zoom as f32).round());
+        arrastrar(&mut t, &[centro, a(cerca, 40.0)]);
+        assert_eq!(flotante(&mut t).limites()[0][0], 0.0, "zoom {zoom}");
+        deshacer(&mut t);
+        arrastrar(&mut t, &[centro, a(lejos, 40.0)]);
+        assert_eq!(flotante(&mut t).limites()[0][0], lejos, "zoom {zoom}");
+        deshacer(&mut t);
+    }
+    t.state_mut().p().vista.poner_zoom(1.0, None);
+    t.run_steps(2);
+
+    // Pasar de largo lo suelta, y Ctrl o el menu lo apagan.
+    arrastrar(&mut t, &[centro, a(3.0, 40.0), a(-20.0, 40.0)]);
+    assert_eq!(flotante(&mut t).limites()[0][0], -20.0);
+    deshacer(&mut t);
+    arrastrar_con(&mut t, &[centro, a(5.0, 40.0)], PointerButton::Primary, Modifiers::CTRL);
+    assert_eq!(flotante(&mut t).limites()[0][0], 5.0);
+    deshacer(&mut t);
+    t.state_mut().op.iman = false;
+    arrastrar(&mut t, &[centro, a(5.0, 40.0)]);
+    assert_eq!(flotante(&mut t).limites()[0][0], 5.0);
+    t.state_mut().op.iman = true;
+    deshacer(&mut t);
+
+    // Estirar la esquina hasta cerca de la derecha; con Mayus sin cambiar la relacion.
+    let esquina = (x1, y1);
+    arrastrar(&mut t, &[esquina, (395.0, 296.0)]);
+    let f = flotante(&mut t);
+    assert!((f.limites()[0][1] - 400.0).abs() < 1e-3 && (f.limites()[1][1] - 300.0).abs() < 1e-3);
+    deshacer(&mut t);
+    let k = (400.0 - x0) / 100.0;
+    let cerca = (396.0, y0 + 60.0 * k - 2.0);
+    arrastrar_con(&mut t, &[esquina, cerca], PointerButton::Primary, Modifiers::SHIFT);
+    let f = flotante(&mut t);
+    assert!((f.escala[0] - f.escala[1]).abs() < 1e-5, "{:?}", f.escala);
+    assert!((f.limites()[0][1] - 400.0).abs() < 1e-3, "{:?}", f.limites());
+    deshacer(&mut t);
+
+    // Girar: el tirador esta 24 puntos por encima. A 88 grados queda en 90 justos.
+    let tirador = (centro.0, y0 - 24.0);
+    let en = |g: f32| {
+        let (s, c) = g.to_radians().sin_cos();
+        (centro.0 + 120.0 * s, centro.1 - 120.0 * c)
+    };
+    for (grados, queda) in [(88.0, 90.0), (43.5, 45.0), (80.0, 80.0), (182.0, 180.0)] {
+        arrastrar(&mut t, &[tirador, en(grados)]);
+        let angulo = flotante(&mut t).angulo.to_degrees().rem_euclid(360.0);
+        assert!((angulo - queda).abs() < 0.6, "{grados}: {angulo}");
+        if queda == 90.0 || queda == 180.0 {
+            assert_eq!(flotante(&mut t).angulo, f32::to_radians(queda));
+            assert!(flotante(&mut t).limites().as_flattened().iter().all(|v| (v - v.round()).abs() < 1e-3));
+        }
+        deshacer(&mut t);
+    }
+    arrastrar_con(&mut t, &[tirador, en(88.0)], PointerButton::Primary, Modifiers::CTRL);
+    assert!((flotante(&mut t).angulo.to_degrees() - 88.0).abs() < 0.6);
+    deshacer(&mut t);
+
+    // Fotos con el boton apretado, para ver las guias y el angulo.
+    for (nombre, desde, hasta) in [("iman-guias", centro, a(4.0, 3.0)), ("iman-giro", tirador, en(88.0))] {
+        let (p0, p1) = (pos(&t, desde.0, desde.1), pos(&t, hasta.0, hasta.1));
+        t.event(Event::PointerMoved(p0));
+        t.step();
+        boton(&mut t, p0, PointerButton::Primary, true, Modifiers::NONE);
+        t.event(Event::PointerMoved(p1));
+        t.run_steps(2);
+        captura(&mut t, nombre);
+        boton(&mut t, p1, PointerButton::Primary, false, Modifiers::NONE);
+        deshacer(&mut t);
+    }
+}

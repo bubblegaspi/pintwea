@@ -1,4 +1,5 @@
 use nucleo::flotante::Flotante;
+use nucleo::iman::Guias;
 use nucleo::trazo::Trazo;
 use nucleo::{Capa, Combinar, Mascara};
 use std::sync::Arc;
@@ -87,7 +88,9 @@ impl Herramienta {
             SelRect | SelElipse => "Arrastra para seleccionar. Ctrl suma, Alt resta, Mayús hace cuadrado o círculo.",
             Lazo => "Dibuja el contorno a mano alzada. Ctrl suma, Alt resta.",
             Varita => "Clic en un color. Después puedes mover la tolerancia y la selección se actualiza.",
-            Mover => "Arrastra para mover, tiradores para escalar, por fuera para girar. Flechas: 1 px.",
+            Mover => {
+                "Arrastra para mover, tiradores para escalar, por fuera para girar. Ctrl: sin imán. Flechas: 1 px."
+            }
             Mano => "Arrastra para desplazarte. También con el botón central o la barra espaciadora.",
             Pincel => "Clic izquierdo: color primario. Clic derecho: secundario. [ y ] cambian el tamaño.",
             Lapiz => "Pinta píxel a píxel, sin suavizar.",
@@ -130,7 +133,7 @@ pub enum Accion {
     Forma { base: Capa, desde: [f32; 2], secundario: bool },
     Degradado { base: Capa, desde: [f32; 2], secundario: bool },
     Seleccion { puntos: Vec<[f32; 2]>, modo: Combinar },
-    Mover { agarre: Agarre, inicio: [f32; 2], original: Box<Flotante>, movido: bool },
+    Mover { agarre: Agarre, inicio: [f32; 2], original: Box<Flotante>, movido: bool, guias: Guias },
     Mano,
     Gotero { secundario: bool },
 }
@@ -157,6 +160,8 @@ pub struct Opciones {
     pub a_transparente: bool,
     pub con_borde: bool,
     pub con_relleno: bool,
+    /// Ajustar a bordes y angulos al mover y transformar.
+    pub iman: bool,
 }
 
 impl Default for Opciones {
@@ -175,6 +180,7 @@ impl Default for Opciones {
             a_transparente: false,
             con_borde: true,
             con_relleno: false,
+            iman: true,
         }
     }
 }

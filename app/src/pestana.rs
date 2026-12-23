@@ -7,6 +7,7 @@ use eframe::egui::{
 };
 use nucleo::figuras::{self, Degradado, Forma};
 use nucleo::flotante::Flotante;
+use nucleo::iman;
 use nucleo::trazo::{Punta, Tinta, Trazo};
 use nucleo::{Area, Combinar, Documento, Historial, Mascara, NADA, Px};
 use std::path::PathBuf;
@@ -356,7 +357,8 @@ impl Pestana {
                     return;
                 };
                 let agarre = self.que_agarra(f, pos);
-                self.accion = Some(Accion::Mover { agarre, inicio: p, original: Box::new(f.clone()), movido: false });
+                let original = Box::new(f.clone());
+                self.accion = Some(Accion::Mover { agarre, inicio: p, original, movido: false, guias: [None; 2] });
             }
             H::Mano => {}
         }
@@ -406,17 +408,28 @@ impl Pestana {
                     puntos.push(if mods.shift { cuadrado(puntos[0], p) } else { p });
                 }
             }
-            Accion::Mover { agarre, inicio, original, movido } => {
+            Accion::Mover { agarre, inicio, original, movido, guias } => {
                 let mut f = (**original).clone();
                 let d = [p[0] - inicio[0], p[1] - inicio[1]];
+                let tam = [self.doc.w, self.doc.h];
+                // Un clic sin mover no debe pegar nada.
+                let iman = ent.op.iman && !mods.ctrl && (*movido || p != *inicio);
+                // 8 puntos de pantalla con cualquier zoom.
+                let margen = 8.0 / self.vista.escala();
+                *guias = [None; 2];
                 match *agarre {
                     Agarre::Cuerpo => {
                         // A pixel entero: mover no debe emborronar.
                         let mut d = d.map(f32::round);
+                        let mut ejes = [true; 2];
                         if mods.shift {
-                            d[if d[0].abs() < d[1].abs() { 0 } else { 1 }] = 0.0;
+                            let quieto = if d[0].abs() < d[1].abs() { 0 } else { 1 };
+                            (d[quieto], ejes[quieto]) = (0.0, false);
                         }
                         f.centro = [f.centro[0] + d[0], f.centro[1] + d[1]];
+                        if iman {
+                            *guias = iman::mover(&mut f, tam, margen, ejes);
+                        }
                     }
                     Agarre::Tirador(u, v) => {
                         let t = f.punto(u, v);
@@ -424,7 +437,11 @@ impl Pestana {
                         if f.angulo == 0.0 {
                             q = q.map(f32::round);
                         }
-                        f.estirar(u, v, q, mods.shift);
+                        if iman {
+                            *guias = iman::estirar(&mut f, (u, v), q, mods.shift, tam, margen);
+                        } else {
+                            f.estirar(u, v, q, mods.shift);
+                        }
                     }
                     Agarre::Giro => {
                         let ang = |q: [f32; 2]| (q[1] - f.centro[1]).atan2(q[0] - f.centro[0]);
@@ -432,8 +449,15 @@ impl Pestana {
                         if mods.shift {
                             let paso = std::f32::consts::PI / 12.0;
                             a = (a / paso).round() * paso;
+                        } else if iman {
+                            a = iman::angulo(a);
                         }
-                        f.angulo = a;
+                        // Sin iman el angulo queda tal cual.
+                        if iman || mods.shift {
+                            f.girar(a);
+                        } else {
+                            f.angulo = a;
+                        }
                     }
                 }
                 *movido |= f.centro != original.centro || f.escala != original.escala || f.angulo != original.angulo;
@@ -578,9 +602,16 @@ impl Pestana {
             }
         }
 
+        if let Some(Accion::Mover { guias, .. }) = &self.accion {
+            self.guias(p, guias);
+        }
+
         let Some(pos) = ui.input(|i| i.pointer.latest_pos()).filter(|_| resp.contains_pointer() && ent.activo) else {
             return;
         };
+        if let (Some(Accion::Mover { agarre: Agarre::Giro, .. }), Some(f)) = (&self.accion, &self.flotante) {
+            etiqueta_angulo(p, pos, f.angulo);
+        }
         let mano = ent.herramienta == Herramienta::Mano || ui.input(|i| i.key_down(Key::Space));
         let icono = if matches!(self.accion, Some(Accion::Mano)) {
             CursorIcon::Grabbing
@@ -603,6 +634,19 @@ impl Pestana {
         if ent.herramienta.es_pincel() && !mano && r > 3.0 {
             p.circle_stroke(pos, r, Stroke::new(2.0, Color32::from_black_alpha(110)));
             p.circle_stroke(pos, r, Stroke::new(1.0, Color32::from_white_alpha(220)));
+        }
+    }
+
+    /// Lineas del lienzo a las que se esta pegando.
+    fn guias(&self, p: &egui::Painter, guias: &iman::Guias) {
+        let trazo = Stroke::new(1.0, Color32::from_rgb(255, 40, 200));
+        let fin = self.vista.a_pantalla([self.doc.w as f32, self.doc.h as f32]);
+        let marco = Rect::from_min_max(self.vista.a_pantalla([0.0; 2]), fin).expand(16.0);
+        if let Some(x) = guias[0] {
+            p.vline(self.vista.a_pantalla([x, 0.0]).x, marco.y_range(), trazo);
+        }
+        if let Some(y) = guias[1] {
+            p.hline(marco.x_range(), self.vista.a_pantalla([0.0, y]).y, trazo);
         }
     }
 
@@ -636,6 +680,15 @@ fn modo_seleccion(m: Modifiers, elegido: Combinar) -> Combinar {
         (false, true) => Combinar::Restar,
         _ => elegido,
     }
+}
+
+/// Grados del giro junto al mouse, de 0 a 360.
+fn etiqueta_angulo(p: &egui::Painter, pos: Pos2, angulo: f32) {
+    let g = (angulo.to_degrees() * 10.0).round().rem_euclid(3600.0) / 10.0;
+    let texto = p.layout_no_wrap(format!("{g}°"), egui::FontId::proportional(13.0), Color32::WHITE);
+    let r = Rect::from_min_size(pos + vec2(16.0, 14.0), texto.size());
+    p.rect_filled(r.expand2(vec2(5.0, 3.0)), 4.0, Color32::from_black_alpha(200));
+    p.galley(r.min, texto, Color32::WHITE);
 }
 
 /// Rectangulo a pixel entero entre dos esquinas cualesquiera.

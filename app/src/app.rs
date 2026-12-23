@@ -865,6 +865,7 @@ impl App {
                 op(ui, "Tamaño real", Orden::ZoomReal);
                 op(ui, "Ajustar a la ventana", Orden::ZoomAjustar);
                 ui.separator();
+                ui.checkbox(&mut self.op.iman, "Ajustar a los bordes");
                 op(ui, "Pantalla completa", Orden::PantallaCompleta);
             });
             ui.menu_button("Ayuda", |ui| op(ui, "Atajos de teclado", Orden::Atajos));
