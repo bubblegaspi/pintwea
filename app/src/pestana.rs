@@ -28,6 +28,8 @@ pub struct Pestana {
     intento: Option<(u64, usize)>,
     pub cursor: Option<[f32; 2]>,
     pasos_rueda: f32,
+    /// Origen del tampon de clonar.
+    pub clon: Option<crate::clonar::Clon>,
     caja: Option<(Arc<Mascara>, Option<Area>)>,
     /// Vista previa para la pestana y el paso del historial que muestra.
     miniatura: Option<(u64, TextureHandle)>,
@@ -67,6 +69,7 @@ impl Pestana {
             intento: None,
             cursor: None,
             pasos_rueda: 0.0,
+            clon: None,
             caja: None,
             miniatura: None,
         }
@@ -321,6 +324,10 @@ impl Pestana {
         let op = ent.op;
         let color = if sec { ent.secundario } else { ent.primario };
         let h = ent.herramienta;
+        if h == H::Clonar && (mods.ctrl || mods.command) {
+            self.elegir_origen(p);
+            return;
+        }
         if !self.doc.capa().visible && !h.es_seleccion() && h != H::Cuentagotas {
             sal.aviso = Some("La capa activa está oculta: actívala con el ojo para dibujar en ella");
             return;
@@ -343,6 +350,10 @@ impl Pestana {
                 trazo.hasta(self.doc.capa_mut(), sel.as_deref(), p);
                 self.accion = Some(Accion::Trazo { trazo, lapiz: false, nombre: h.nombre() });
             }
+            H::Clonar => match self.empezar_clon(p, punta, op.clonar_todo) {
+                Ok(trazo) => self.accion = Some(Accion::Trazo { trazo, lapiz: false, nombre: h.nombre() }),
+                Err(e) => sal.aviso = Some(e),
+            },
             H::Lapiz => {
                 let mut trazo = Trazo::nuevo(self.doc.capa(), Tinta::Color(color), Punta { opacidad: 255, ..punta });
                 trazo.lapiz(self.doc.capa_mut(), sel.as_deref(), p);
@@ -632,6 +643,10 @@ impl Pestana {
 
         if let Some(Accion::Mover { guias, .. }) = &self.accion {
             self.guias(p, guias);
+        }
+
+        if ent.herramienta == Herramienta::Clonar {
+            self.marca_origen(p);
         }
 
         let Some(pos) = ui.input(|i| i.pointer.latest_pos()).filter(|_| resp.contains_pointer() && ent.activo) else {

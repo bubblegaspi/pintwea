@@ -19,6 +19,7 @@ pub enum Herramienta {
     Bote,
     Degradado,
     Cuentagotas,
+    Clonar,
     Linea,
     Rectangulo,
     Elipse,
@@ -27,7 +28,7 @@ pub enum Herramienta {
 use Herramienta::*;
 
 impl Herramienta {
-    pub const TODAS: [Herramienta; 16] = [
+    pub const TODAS: [Herramienta; 17] = [
         SelRect,
         Mover,
         Lazo,
@@ -41,6 +42,7 @@ impl Herramienta {
         Bote,
         Degradado,
         Cuentagotas,
+        Clonar,
         Linea,
         Rectangulo,
         Elipse,
@@ -61,6 +63,7 @@ impl Herramienta {
             Bote => "Bote de pintura",
             Degradado => "Degradado",
             Cuentagotas => "Cuentagotas",
+            Clonar => "Tampón de clonar",
             Linea => "Línea",
             Rectangulo => "Rectángulo",
             Elipse => "Elipse",
@@ -79,6 +82,7 @@ impl Herramienta {
             Bote => "F",
             Degradado => "G",
             Cuentagotas => "K",
+            Clonar => "L",
             Linea | Rectangulo | Elipse => "O",
         }
     }
@@ -98,6 +102,7 @@ impl Herramienta {
             Difuminar => "Pasa por encima para desenfocar. Cada pasada difumina más.",
             Bote => "Rellena la zona de color parecido.",
             Degradado => "Arrastra desde donde empieza hasta donde termina el degradado.",
+            Clonar => "Ctrl+clic elige de dónde copiar; después pinta. [ y ] cambian el tamaño.",
             Cuentagotas => "Clic izquierdo o derecho para tomar el color primario o secundario.",
             Linea => "Arrastra para trazar una recta. Mayús fija el ángulo.",
             Rectangulo | Elipse => "Arrastra para dibujar. Mayús mantiene la proporción.",
@@ -114,7 +119,7 @@ impl Herramienta {
 
     /// Herramientas con punta redonda de tamano ajustable.
     pub fn es_pincel(self) -> bool {
-        matches!(self, Pincel | Borrador | Difuminar | Linea)
+        matches!(self, Pincel | Borrador | Difuminar | Clonar | Linea)
     }
 }
 
@@ -155,6 +160,8 @@ pub struct Opciones {
     pub tolerancia: f32,
     pub contigua: bool,
     pub toda_la_imagen: bool,
+    /// El tampon copia de todas las capas juntas y no solo de la del origen.
+    pub clonar_todo: bool,
     pub modo_sel: Combinar,
     pub radial: bool,
     pub a_transparente: bool,
@@ -175,6 +182,7 @@ impl Default for Opciones {
             tolerancia: 25.0,
             contigua: true,
             toda_la_imagen: false,
+            clonar_todo: false,
             modo_sel: Combinar::Reemplazar,
             radial: false,
             a_transparente: false,

@@ -12,6 +12,12 @@ pub enum Tinta {
     Difuminar {
         sigma: f32,
     },
+    /// Copia el pixel que esta a (`dx`,`dy`) de distancia (tampon de clonar). Lo transparente
+    /// no cambia nada y fuera de la imagen no hay nada que copiar.
+    Clonar {
+        dx: i32,
+        dy: i32,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -31,6 +37,8 @@ type Cobertura = Box<[u8; LADO * LADO]>;
 /// capa original, asi pasar dos veces por el mismo sitio no acumula opacidad.
 pub struct Trazo {
     base: Capa,
+    /// De donde clona, si no es de la propia capa como estaba antes del trazo.
+    fuente: Option<Capa>,
     tinta: Tinta,
     punta: Punta,
     cobertura: Vec<Option<Cobertura>>,
@@ -41,7 +49,20 @@ pub struct Trazo {
 impl Trazo {
     pub fn nuevo(capa: &Capa, tinta: Tinta, punta: Punta) -> Self {
         let n = capa.bloques.len();
-        Self { base: capa.clone(), tinta, punta, cobertura: vec![None; n], borroso: vec![None; n], ultimo: None }
+        Self {
+            base: capa.clone(),
+            fuente: None,
+            tinta,
+            punta,
+            cobertura: vec![None; n],
+            borroso: vec![None; n],
+            ultimo: None,
+        }
+    }
+
+    pub fn con_fuente(mut self, fuente: Capa) -> Self {
+        self.fuente = Some(fuente);
+        self
     }
 
     /// Extiende el trazo hasta `p` (coordenadas del lienzo, con decimales).
@@ -143,6 +164,7 @@ impl Trazo {
             })
             .collect();
         let (base, tinta, opacidad) = (&self.base, self.tinta, self.punta.opacidad);
+        let fuente = self.fuente.as_ref().unwrap_or(base);
         let hecho: Vec<_> = trabajo
             .into_par_iter()
             .map(|(i, mut cob, mut borroso, mut bloque)| {
@@ -168,6 +190,9 @@ impl Trazo {
                         let nuevo = match tinta {
                             Tinta::Color(c) => sobre(p, con_alfa(c, f), Mezcla::Normal),
                             Tinta::Borrar => con_alfa(p, 255 - f),
+                            Tinta::Clonar { dx, dy } => {
+                                sobre(p, con_alfa(fuente.px(x + dx, y + dy), f), Mezcla::Normal)
+                            }
                             Tinta::Difuminar { sigma } => {
                                 let b = borroso.get_or_insert_with(|| bloque_borroso(base, i, sigma));
                                 interpolar(p, b.0[k], f)

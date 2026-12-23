@@ -769,6 +769,7 @@ impl App {
             (Key::F, &[Bote]),
             (Key::G, &[Degradado]),
             (Key::K, &[Cuentagotas]),
+            (Key::L, &[Clonar]),
             (Key::O, &[Linea, Rectangulo, Elipse]),
         ] {
             if pulsada(k) {
@@ -943,7 +944,7 @@ impl App {
                 ui.add(Slider::new(&mut op.diametro, 1.0..=500.0).logarithmic(true).fixed_decimals(0).suffix(" px"))
                     .labelled_by(l.id);
             }
-            if matches!(h, Herramienta::Pincel | Herramienta::Borrador | Herramienta::Linea) {
+            if matches!(h, Herramienta::Pincel | Herramienta::Borrador | Herramienta::Clonar | Herramienta::Linea) {
                 let l = ui.label("Dureza");
                 ui.add_enabled(op.suavizado, Slider::new(&mut op.dureza, 0.0..=100.0).fixed_decimals(0).suffix(" %"))
                     .labelled_by(l.id);
@@ -953,6 +954,12 @@ impl App {
             }
             let mut cambio = false;
             match h {
+                Herramienta::Clonar => {
+                    ui.separator();
+                    ui.label("Tomar de");
+                    ui.selectable_value(&mut op.clonar_todo, false, "Capa del origen");
+                    ui.selectable_value(&mut op.clonar_todo, true, "Toda la imagen");
+                }
                 Herramienta::Difuminar => {
                     let l = ui.label("Fuerza");
                     ui.add(Slider::new(&mut op.fuerza, 0.5..=20.0).fixed_decimals(1)).labelled_by(l.id);

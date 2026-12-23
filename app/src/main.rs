@@ -2,6 +2,7 @@
 
 mod ajustes;
 mod app;
+mod clonar;
 mod color;
 mod herramientas;
 mod iconos;
