@@ -4,13 +4,14 @@ use crate::app::{App, Fin, Orden};
 use crate::color::{Barras, Partes};
 use crate::iconos::Glifo;
 use crate::iconos_menu::{self, Dibujo, icono};
+use crate::inicio::Inicio;
 use crate::numero;
 use crate::recordar::Ajustes;
 use crate::suave;
 use crate::tema::Tema;
 use crate::vista::ZOOM_MAX;
 use eframe::egui::{
-    self, Align, Button, ComboBox, Key, Layout, Modifiers, Popup, Sense, Ui, UiBuilder, emath::Numeric, vec2,
+    self, Align, Button, ComboBox, Key, Layout, Modifiers, Popup, RichText, Sense, Ui, UiBuilder, emath::Numeric, vec2,
 };
 
 use std::ops::RangeInclusive;
@@ -23,14 +24,28 @@ pub struct Preferencias {
     pub cuadricula: bool,
     pub cuadricula_desde: u32,
     pub color: Partes,
+    pub inicio: Inicio,
+    /// Tamano del lienzo en blanco, y si no lleva fondo.
+    pub lienzo: [usize; 2],
+    pub transparente: bool,
 }
 
 impl Default for Preferencias {
     fn default() -> Self {
-        Self { tema: Tema::default(), cuadricula: true, cuadricula_desde: 1000, color: Partes::default() }
+        Self {
+            tema: Tema::default(),
+            cuadricula: true,
+            cuadricula_desde: 1000,
+            color: Partes::default(),
+            inicio: Inicio::default(),
+            lienzo: [1280, 720],
+            transparente: false,
+        }
     }
 }
 
+/// Uno mas grande haria lento cada arranque; para eso esta «Imagen nueva».
+const LADO: RangeInclusive<usize> = 1..=8192;
 /// Mas abajo las lineas taparian la imagen.
 const CUADRICULA: RangeInclusive<u32> = 300..=(ZOOM_MAX * 100.0) as u32;
 
@@ -44,6 +59,10 @@ impl Preferencias {
             ("color_barras", self.color.barras.clave().into()),
             ("color_paleta", self.color.paleta.to_string()),
             ("color_recientes", self.color.recientes.to_string()),
+            ("inicio", self.inicio.clave().into()),
+            ("lienzo_ancho", self.lienzo[0].to_string()),
+            ("lienzo_alto", self.lienzo[1].to_string()),
+            ("lienzo_transparente", self.transparente.to_string()),
         ]
     }
 
@@ -58,6 +77,10 @@ impl Preferencias {
             }
             "color_paleta" => poner(&mut self.color.paleta, v, |_| true),
             "color_recientes" => poner(&mut self.color.recientes, v, |_| true),
+            "inicio" => self.inicio = Inicio::TODOS.into_iter().find(|i| i.clave() == v).unwrap_or_default(),
+            "lienzo_ancho" => poner(&mut self.lienzo[0], v, |n| LADO.contains(n)),
+            "lienzo_alto" => poner(&mut self.lienzo[1], v, |n| LADO.contains(n)),
+            "lienzo_transparente" => poner(&mut self.transparente, v, |_| true),
             _ => {}
         }
     }
@@ -74,16 +97,18 @@ pub enum Seccion {
     Apariencia,
     Lienzo,
     Color,
+    Inicio,
 }
 
 impl Seccion {
-    pub const TODAS: [Seccion; 3] = [Seccion::Apariencia, Seccion::Lienzo, Seccion::Color];
+    pub const TODAS: [Seccion; 4] = [Seccion::Apariencia, Seccion::Lienzo, Seccion::Color, Seccion::Inicio];
 
     pub fn nombre(self) -> &'static str {
         match self {
             Seccion::Apariencia => "Apariencia",
             Seccion::Lienzo => "Lienzo",
             Seccion::Color => "Color",
+            Seccion::Inicio => "Al abrir",
         }
     }
 }
@@ -139,6 +164,7 @@ impl Ventana {
                 Seccion::Apariencia => apariencia(ui, &mut a.pref),
                 Seccion::Lienzo => lienzo(ui, &mut a.pref),
                 Seccion::Color => color(ui, a),
+                Seccion::Inicio => inicio(ui, &mut a.pref),
             });
         });
         ui.separator();
@@ -190,6 +216,19 @@ fn color(ui: &mut Ui, a: &mut Ajustes) {
     if *c != antes {
         // El alto elegido a mano era para lo que se mostraba antes.
         (a.alto_color, a.alto_color_mas) = (None, None);
+    }
+}
+
+fn inicio(ui: &mut Ui, p: &mut Preferencias) {
+    let antes = (p.lienzo, p.transparente);
+    lista(ui, "Empezar con", &mut p.inicio, &Inicio::TODOS.map(|i| (i, i.nombre())));
+    numero(ui, "Ancho del lienzo", &mut p.lienzo[0], LADO, " px");
+    numero(ui, "Alto del lienzo", &mut p.lienzo[1], LADO, " px");
+    lista(ui, "Fondo del lienzo", &mut p.transparente, &[(false, "Blanco"), (true, "Transparente")]);
+    let nota = "El lienzo es también el que propone «Imagen nueva». Lo demás se nota la próxima vez que abras Pintwea.";
+    ui.label(RichText::new(nota).weak());
+    if (p.lienzo, p.transparente) != antes {
+        crate::nueva::olvidar(ui.ctx());
     }
 }
 

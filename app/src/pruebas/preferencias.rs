@@ -2,7 +2,9 @@
 use super::*;
 use crate::color::{Barras, Partes};
 use crate::configuracion::{Preferencias, Seccion};
-use crate::recordar::Ajustes;
+use crate::inicio::Inicio;
+use crate::recordar::{Ajustes, Carpetas};
+use crate::recuperar::Plazos;
 use crate::tema::Tema;
 use eframe::egui::Role;
 use std::sync::Arc;
@@ -167,6 +169,109 @@ fn el_panel_de_color_muestra_lo_elegido_y_todo_entra() {
     assert!(!hay(&t, "Rojo") && t.state().memoria.ajustes.alto_color == Some(300.0));
 }
 
+/// Abre la app como la de verdad, con esos ajustes en el disco.
+fn arrancar(nombre: &str, ajustes: &str, ultima: Option<&str>) -> (Harness<'static, App>, std::path::PathBuf) {
+    let d = std::env::temp_dir().join(format!("pintwea-pref-{nombre}-{}", std::process::id()));
+    _ = std::fs::remove_dir_all(&d);
+    let c = Carpetas::en(&d);
+    std::fs::create_dir_all(&c.config).unwrap();
+    std::fs::write(c.config.join("ajustes"), ajustes).unwrap();
+    let foto = d.join("ultima.png");
+    nucleo::archivo::guardar(&Documento::nuevo(70, 40, Some(ROJO)), &foto).unwrap();
+    if let Some(u) = ultima {
+        std::fs::write(c.config.join("recientes"), format!("{}\n", d.join(u).display())).unwrap();
+    }
+    let mut t = Harness::builder().with_size(vec2(1280.0, 800.0)).wgpu().build_eframe(|cc| {
+        let mut a = App::nueva(&cc.egui_ctx, vec![]);
+        a.pestanas.clear();
+        a.activar_memoria(&cc.egui_ctx, Some(c), Plazos::default());
+        a.empezar(&cc.egui_ctx, vec![]);
+        a
+    });
+    for _ in 0..60 {
+        t.step();
+        std::thread::sleep(std::time::Duration::from_millis(3));
+    }
+    (t, d)
+}
+
+fn medidas(t: &mut Harness<App>) -> (usize, [usize; 2], [u8; 4]) {
+    let a = t.state();
+    let d = &a.pestanas[a.actual].doc;
+    (a.pestanas.len(), [d.w, d.h], d.color_en(1, 1))
+}
+
+#[test]
+fn empezar_con_un_lienzo_o_con_la_ultima() {
+    let lienzo = "lienzo_ancho=640\nlienzo_alto=480\nlienzo_transparente=true\n";
+    let (mut t, d) = arrancar("lienzo", lienzo, None);
+    assert_eq!(medidas(&mut t), (1, [640, 480], [0; 4]));
+    // Es tambien lo que propone «Imagen nueva», y lo que queda al cerrar la ultima.
+    orden(&mut t, Orden::Nuevo);
+    assert_eq!(nueva(&t).m.px, [640, 480]);
+    tecla(&mut t, Modifiers::NONE, Key::Escape);
+    orden(&mut t, Orden::Cerrar);
+    assert_eq!(medidas(&mut t), (1, [640, 480], [0; 4]));
+    std::fs::remove_dir_all(d).unwrap();
+
+    let (mut t, d) = arrancar("ultima", "inicio=ultima\n", Some("ultima.png"));
+    assert_eq!(medidas(&mut t), (1, [70, 40], ROJO));
+    std::fs::remove_dir_all(d).unwrap();
+    // Si ya no esta, un lienzo en blanco y sin quejas.
+    let (mut t, d) = arrancar("perdida", "inicio=ultima\n", Some("no-esta.png"));
+    assert_eq!(medidas(&mut t), (1, [1280, 720], BLANCO));
+    assert!(t.state().dialogo.is_none());
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn sin_ninguna_imagen() {
+    let (mut t, d) = arrancar("nada", "inicio=nada\n", None);
+    let vacia = |t: &Harness<App>| t.state().sin_imagen && t.query_by_label("No hay ninguna imagen abierta").is_some();
+    assert!(vacia(&t));
+    captura(&mut t, "sin-imagen");
+    // Ni los atajos ni el mouse tocan la que no se ve.
+    for (m, k) in [(Modifiers::COMMAND, Key::A), (Modifiers::NONE, Key::Delete), (Modifiers::COMMAND, Key::S)] {
+        tecla(&mut t, m, k);
+    }
+    for h in H::TODAS {
+        t.state_mut().herramienta = h;
+        t.run_steps(2);
+        arrastrar(&mut t, &[(50.0, 50.0), (150.0, 150.0)]);
+        tecla(&mut t, Modifiers::NONE, Key::Enter);
+        tecla(&mut t, Modifiers::NONE, Key::Escape);
+    }
+    assert!(vacia(&t) && t.state_mut().p().hist.pasos().len() == 1 && t.state().dialogo.is_none());
+    for m in ["Archivo", "Editar", "Capas"] {
+        pulsar(&mut t, m);
+        captura(&mut t, &format!("sin-imagen-{m}"));
+        tecla(&mut t, Modifiers::NONE, Key::Escape);
+    }
+    // Lo que se crea, se pega o se abre reemplaza al vacio, y al cerrarlo vuelve.
+    pulsar(&mut t, "Crear una…");
+    captura(&mut t, "sin-imagen-nueva");
+    pulsar(&mut t, "Crear");
+    assert_eq!(medidas(&mut t), (1, [1280, 720], BLANCO));
+    assert!(!t.state().sin_imagen);
+    orden(&mut t, Orden::Cerrar);
+    assert!(vacia(&t));
+    t.state_mut().copiado = Some((5, 4, vec![ROJO; 20]));
+    orden(&mut t, Orden::Pegar);
+    assert_eq!(medidas(&mut t), (1, [5, 4], ROJO));
+    orden(&mut t, Orden::Cerrar);
+    let ctx = t.ctx.clone();
+    t.state_mut().abrir(&ctx, d.join("ultima.png"));
+    for _ in 0..200 {
+        t.step();
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        if !t.state().sin_imagen {
+            break;
+        }
+    }
+    assert_eq!(medidas(&mut t), (1, [70, 40], ROJO));
+    std::fs::remove_dir_all(d).unwrap();
+}
+
 #[test]
 fn las_preferencias_se_guardan_y_lo_danado_se_ignora() {
     let otras = Preferencias {
@@ -174,6 +279,9 @@ fn las_preferencias_se_guardan_y_lo_danado_se_ignora() {
         cuadricula: false,
         cuadricula_desde: 2400,
         color: Partes { barras: Barras::Hsv, paleta: false, recientes: false },
+        inicio: Inicio::Nada,
+        lienzo: [64, 4000],
+        transparente: true,
     };
     for pref in [Preferencias::default(), otras] {
         let a = Ajustes { pref, ..Default::default() };

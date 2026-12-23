@@ -10,6 +10,7 @@ mod graficas;
 mod herramientas;
 mod iconos;
 mod iconos_menu;
+mod inicio;
 mod jpg;
 mod nueva;
 mod numero;

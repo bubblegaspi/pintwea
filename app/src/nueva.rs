@@ -100,6 +100,13 @@ impl Default for Medidas {
 }
 
 impl Medidas {
+    /// Las primeras de la sesion: el lienzo de las preferencias.
+    fn iniciales(px: [usize; 2], transparente: bool) -> Self {
+        let mut m = Self { fondo: if transparente { Fondo::Transparente } else { Fondo::Blanco }, ..Self::default() };
+        m.tamano(px);
+        m
+    }
+
     fn a_px(&self, pulgadas: f64) -> usize {
         ((pulgadas * self.ppp).round() as usize).clamp(1, MAX_LADO)
     }
@@ -194,10 +201,22 @@ fn memoria() -> Id {
     Id::unique("imagen-nueva")
 }
 
+/// Al cambiar el lienzo de las preferencias manda ese, y no el ultimo que se uso.
+pub fn olvidar(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<Medidas>(memoria()));
+}
+
 impl Nueva {
     /// `copiado` es el tamano de lo ultimo que se copio dentro de la app.
-    pub fn abrir(ctx: &egui::Context, doc: &Documento, copiado: Option<[usize; 2]>) -> Self {
-        let mut m: Medidas = ctx.data(|d| d.get_temp(memoria())).unwrap_or_default();
+    pub fn abrir(
+        ctx: &egui::Context,
+        doc: &Documento,
+        copiado: Option<[usize; 2]>,
+        inicial: [usize; 2],
+        transparente: bool,
+    ) -> Self {
+        let m = ctx.data(|d| d.get_temp(memoria()));
+        let mut m = m.unwrap_or_else(|| Medidas::iniciales(inicial, transparente));
         if let Some(px) = copiado {
             m.tamano(px);
         }

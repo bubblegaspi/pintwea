@@ -222,6 +222,8 @@ struct Calculo {
 pub struct App {
     pub pestanas: Vec<Pestana>,
     pub actual: usize,
+    /// La unica pestana que hay no es de verdad: ver `empezar_de_cero`.
+    pub sin_imagen: bool,
     siguiente_id: u64,
     pub herramienta: Herramienta,
     pub op: Opciones,
@@ -270,6 +272,7 @@ impl App {
         let mut a = Self {
             pestanas: vec![],
             actual: 0,
+            sin_imagen: false,
             siguiente_id: 0,
             herramienta: Herramienta::Pincel,
             op: Opciones::default(),
@@ -305,20 +308,18 @@ impl App {
             copiado: None,
             lista_fuentes: Default::default(),
         };
-        a.agregar("Sin título".into(), None, Documento::nuevo(1280, 720, Some([255; 4])));
         a.activar_memoria(ctx, Carpetas::del_usuario(), Plazos::default());
-        for r in rutas {
-            a.abrir(ctx, r);
-        }
+        a.empezar(ctx, rutas);
         a
     }
 
     pub fn agregar(&mut self, nombre: String, ruta: Option<PathBuf>, doc: Documento) {
         // La imagen en blanco del arranque se reemplaza si no se toco.
-        if ruta.is_some()
-            && self.pestanas.len() == 1
-            && self.pestanas[0].ruta.is_none()
-            && self.pestanas[0].hist.pasos().len() == 1
+        if std::mem::take(&mut self.sin_imagen)
+            || ruta.is_some()
+                && self.pestanas.len() == 1
+                && self.pestanas[0].ruta.is_none()
+                && self.pestanas[0].hist.pasos().len() == 1
         {
             self.pestanas.clear();
         }
@@ -588,7 +589,7 @@ impl App {
     fn cerrar(&mut self, id: u64) {
         self.pestanas.retain(|p| p.id != id);
         if self.pestanas.is_empty() {
-            self.agregar("Sin título".into(), None, Documento::nuevo(1280, 720, Some([255; 4])));
+            self.empezar_de_cero();
         }
         self.actual = self.actual.min(self.pestanas.len() - 1);
     }
@@ -651,6 +652,9 @@ impl App {
     pub fn pegar_o_preguntar(&mut self, v: Vec<Traida>) {
         if self.dialogo.is_some() {
             return self.avisar("Cierra primero la ventana que tienes abierta y vuelve a pegar");
+        }
+        if self.sin_imagen {
+            return self.abrir_traidas(v);
         }
         let d = &self.p().doc;
         if medida_con(d, &v) == [d.w, d.h] {
@@ -738,6 +742,9 @@ impl App {
     // ---- Ordenes ----
 
     pub fn ejecutar(&mut self, ctx: &egui::Context, o: Orden) {
+        if self.sin_imagen && !o.sin_imagen() {
+            return;
+        }
         let (w, h) = (self.p().doc.w, self.p().doc.h);
         let color = self.primario.px();
         if self.orden_en_texto(ctx, o) {
@@ -746,7 +753,8 @@ impl App {
         match o {
             Orden::Nuevo => {
                 let copiado = self.copiado.as_ref().map(|c| [c.0, c.1]);
-                let n = Nueva::abrir(ctx, &self.pestanas[self.actual].doc, copiado);
+                let p = &self.memoria.ajustes.pref;
+                let n = Nueva::abrir(ctx, &self.pestanas[self.actual].doc, copiado, p.lienzo, p.transparente);
                 self.dialogo = Some(Dialogo::Nuevo(n.into()));
             }
             Orden::Abrir => self.dialogo_abrir(ctx, false),
@@ -943,6 +951,7 @@ impl App {
     fn menus(&mut self, ui: &mut Ui) {
         let mut orden = None;
         let mut pegar_archivo = false;
+        let hay = !self.sin_imagen;
         egui::MenuBar::new().ui(ui, |ui| {
             let mut op = |ui: &mut Ui, texto: &str, o: Orden| {
                 let mut b = egui::Button::new((icono(iconos_menu::de_orden(o)), texto));
@@ -955,7 +964,7 @@ impl App {
                 if let Some(a) = atajo {
                     b = b.shortcut_text(a);
                 }
-                if ui.add(b).clicked() {
+                if ui.add_enabled(hay || o.sin_imagen(), b).clicked() {
                     orden = Some(o);
                 }
             };
@@ -965,7 +974,7 @@ impl App {
                 op(ui, "Abrir…", Orden::Abrir);
                 self.menu_recientes(ui);
                 let importar = icono(iconos::Glifo::Menu(Dibujo::Importar));
-                if ui.button((importar, "Importar como capa…")).clicked() {
+                if ui.add_enabled(hay, egui::Button::new((importar, "Importar como capa…"))).clicked() {
                     pegar_archivo = true;
                 }
                 ui.separator();
@@ -1188,6 +1197,32 @@ impl App {
         }
     }
 
+    fn lienzo(&mut self, ui: &mut Ui) {
+        let pref = &self.memoria.ajustes.pref;
+        let ent = Entorno {
+            herramienta: self.herramienta,
+            op: &self.op,
+            primario: self.primario.px(),
+            secundario: self.secundario.px(),
+            texturas: &self.texturas,
+            activo: self.dialogo.is_none(),
+            cuadricula: pref.cuadricula.then_some(pref.cuadricula_desde as f32 / 100.0),
+        };
+        let p = &mut self.pestanas[self.actual];
+        let paso = p.hist.id();
+        let s = p.ui(ui, &ent);
+        let usado = (s.usado || p.hist.id() != paso) && self.herramienta.usa_color();
+        if usado {
+            self.color.usar(self.primario.px());
+        }
+        if let Some((c, sec)) = s.color {
+            if sec { self.secundario.poner(c) } else { self.primario.poner(c) }
+        }
+        if let Some(a) = s.aviso {
+            self.avisar(a);
+        }
+    }
+
     fn caja_herramientas(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
         let mut nueva = None;
@@ -1235,6 +1270,9 @@ impl App {
 
     fn panel_capas(&mut self, ui: &mut Ui) {
         titulo(ui, "Capas");
+        if self.sin_imagen {
+            return;
+        }
         let i = self.actual;
         let dibujando = self.pestanas[i].accion.is_some() || self.dialogo.is_some();
         self.refrescar_miniaturas(ui.ctx(), dibujando);
@@ -1460,6 +1498,9 @@ impl App {
 
     fn panel_historial(&mut self, ui: &mut Ui) {
         titulo(ui, "Historial");
+        if self.sin_imagen {
+            return;
+        }
         let p = &mut self.pestanas[self.actual];
         let mut ir = None;
         let pos = p.hist.pos();
@@ -1496,6 +1537,9 @@ impl App {
         ui.horizontal(|ui| {
             let i = self.actual;
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if self.sin_imagen {
+                    return self.estado(ui, "Crea una imagen, ábrela, pégala o suéltala en la ventana");
+                }
                 let p = &mut self.pestanas[i];
                 let mut z = p.vista.zoom * 100.0;
                 let s = Slider::new(&mut z, 2.0..=6400.0).logarithmic(true).suffix(" %");
@@ -1519,25 +1563,30 @@ impl App {
                     ui.separator();
                     ui.label(format!("{}, {}", c[0].floor(), c[1].floor()));
                 }
-                if self.esperando > 0 {
-                    ui.spinner();
-                }
-                // El texto va al final para que ocupe solo lo que sobra.
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    let texto = match &self.aviso {
-                        Some((s, _)) => {
-                            ui.ctx().request_repaint_after(Duration::from_secs(1));
-                            RichText::new(s).color(ui.visuals().warn_fg_color)
-                        }
-                        None if self.pestanas[i].ajustando() => RichText::new(
-                            "Ajusta con los tiradores. Enter la fija, Esc la quita; otra figura también la fija.",
-                        )
-                        .weak(),
-                        None => RichText::new(self.herramienta.ayuda()).weak(),
-                    };
-                    ui.add(egui::Label::new(texto).truncate());
-                });
+                let ayuda = if self.pestanas[i].ajustando() {
+                    "Ajusta con los tiradores. Enter la fija, Esc la quita; otra figura también la fija."
+                } else {
+                    self.herramienta.ayuda()
+                };
+                self.estado(ui, ayuda);
             });
+        });
+    }
+
+    /// El aviso o la ayuda. Va al final para que ocupe solo lo que sobra.
+    fn estado(&self, ui: &mut Ui, ayuda: &str) {
+        if self.esperando > 0 {
+            ui.spinner();
+        }
+        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            let texto = match &self.aviso {
+                Some((s, _)) => {
+                    ui.ctx().request_repaint_after(Duration::from_secs(1));
+                    RichText::new(s).color(ui.visuals().warn_fg_color)
+                }
+                None => RichText::new(ayuda).weak(),
+            };
+            ui.add(egui::Label::new(texto).truncate());
         });
     }
 
@@ -2003,31 +2052,15 @@ impl eframe::App for App {
             egui::CentralPanel::default().frame(interior).show(ui, |ui| self.panel_historial(ui));
         });
         self.medir_paneles(&ctx, columna.response.rect.width(), alto_color, alto_capas);
-        Panel::top("pestanas").frame(marco).show(ui, |ui| ui.add_enabled_ui(libre, |ui| self.barra_pestanas(ui)));
+        if !self.sin_imagen {
+            Panel::top("pestanas").frame(marco).show(ui, |ui| ui.add_enabled_ui(libre, |ui| self.barra_pestanas(ui)));
+        }
 
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
-            let pref = &self.memoria.ajustes.pref;
-            let ent = Entorno {
-                herramienta: self.herramienta,
-                op: &self.op,
-                primario: self.primario.px(),
-                secundario: self.secundario.px(),
-                texturas: &self.texturas,
-                activo: self.dialogo.is_none(),
-                cuadricula: pref.cuadricula.then_some(pref.cuadricula_desde as f32 / 100.0),
-            };
-            let p = &mut self.pestanas[self.actual];
-            let paso = p.hist.id();
-            let s = p.ui(ui, &ent);
-            let usado = (s.usado || p.hist.id() != paso) && self.herramienta.usa_color();
-            if usado {
-                self.color.usar(self.primario.px());
-            }
-            if let Some((c, sec)) = s.color {
-                if sec { self.secundario.poner(c) } else { self.primario.poner(c) }
-            }
-            if let Some(a) = s.aviso {
-                self.avisar(a);
+            if self.sin_imagen {
+                self.invitar(ui);
+            } else {
+                self.lienzo(ui);
             }
             if self.encima || ui.input(|i| !i.raw.hovered_files.is_empty()) {
                 let r = ui.max_rect();
