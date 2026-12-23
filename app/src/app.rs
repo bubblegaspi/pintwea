@@ -1477,7 +1477,7 @@ impl eframe::App for App {
                 let interior = egui::Frame::new().inner_margin(egui::Margin { top: 6, ..Default::default() });
                 // Cada panel deja sitio para los de abajo, por mucho que se estire.
                 let alto = ui.available_height();
-                let color = Panel::top("p-color").frame(vacio).default_size(alto * 0.44).resizable(true);
+                let color = Panel::top("p-color").frame(vacio).default_size(alto * 0.49).resizable(true);
                 color.size_range(80.0..=(alto - 230.0).max(80.0)).show(ui, |ui| self.panel_color(ui));
                 let alto = ui.available_height();
                 let capas = Panel::top("p-capas").frame(interior).default_size(alto * 0.6).resizable(true);
