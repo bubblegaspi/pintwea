@@ -1,4 +1,4 @@
-use crate::filtros::desenfocar;
+use crate::filtros::{Borde, desenfocar};
 use crate::mezcla::{con_alfa, div255, interpolar, sobre};
 use crate::{Area, Bloque, Capa, LADO, Mascara, Mezcla, Px};
 use rayon::prelude::*;
@@ -189,7 +189,7 @@ impl Trazo {
 
 fn bloque_borroso(base: &Capa, i: usize, sigma: f32) -> Box<Bloque> {
     let ab = base.area_bloque(i);
-    let r = desenfocar(base, ab.cortar(base.area()), sigma);
+    let r = desenfocar(base, ab.cortar(base.area()), sigma, Borde::Extender);
     let mut b = Box::new(Bloque([crate::NADA; LADO * LADO]));
     let z = ab.cortar(base.area());
     for y in z.y0..z.y1 {

@@ -1,5 +1,5 @@
 use nucleo::figuras::{self, Degradado, Forma};
-use nucleo::filtros::Ajuste;
+use nucleo::filtros::{Ajuste, Borde};
 use nucleo::flotante::Flotante;
 use nucleo::trazo::{Punta, Tinta, Trazo};
 use nucleo::*;
@@ -137,7 +137,7 @@ fn desenfoque_conserva_y_coincide_con_la_gaussiana() {
     // Un color liso no cambia, ni siquiera en los bordes.
     let d = Documento::nuevo(130, 70, Some([10, 200, 30, 255]));
     let mut c = d.capa().clone();
-    Ajuste::Desenfoque { radio: 30.0 }.aplicar(&mut c, d.capa(), None);
+    Ajuste::Desenfoque { radio: 30.0, borde: Borde::Extender }.aplicar(&mut c, d.capa(), None);
     assert!(c.pixeles().iter().all(|p| *p == [10, 200, 30, 255]));
 }
 
@@ -347,11 +347,11 @@ fn seleccion_compartida_no_se_copia() {
 fn vecinales() -> Vec<Ajuste> {
     let centro = [20.0, -10.0];
     vec![
-        Ajuste::Movimiento { angulo: 30.0, distancia: 15.0, centrado: true },
-        Ajuste::Radial { angulo: 40.0, centro },
+        Ajuste::Movimiento { angulo: 30.0, distancia: 15.0, centrado: true, borde: Borde::Extender },
+        Ajuste::Radial { angulo: 40.0, centro, borde: Borde::Extender },
         Ajuste::Zoom { cantidad: 60.0, centro },
-        Ajuste::Lente { radio: 6.0, brillo: 0.0 },
-        Ajuste::Lente { radio: 6.0, brillo: 80.0 },
+        Ajuste::Lente { radio: 6.0, brillo: 0.0, borde: Borde::Extender },
+        Ajuste::Lente { radio: 6.0, brillo: 80.0, borde: Borde::Extender },
         Ajuste::Superficie { radio: 5.0, umbral: 30.0 },
         Ajuste::Fragmentos { cantidad: 5.0, distancia: 9.0, giro: 20.0 },
         Ajuste::Mediana { radio: 5.0, percentil: 50.0 },
@@ -396,16 +396,18 @@ fn cada_desenfoque_hace_lo_suyo() {
     let base = Capa::desde_pixeles("p", w, h, &pix);
     let mut c = base.clone();
     let luz = |c: &Capa, x, y| c.px(x, y)[0];
-    Ajuste::Movimiento { angulo: 0.0, distancia: 10.0, centrado: true }.aplicar(&mut c, &base, None);
+    Ajuste::Movimiento { angulo: 0.0, distancia: 10.0, centrado: true, borde: Borde::Extender }
+        .aplicar(&mut c, &base, None);
     assert!(luz(&c, 46, 50) > 10 && luz(&c, 54, 50) > 10 && luz(&c, 50, 52) == 0);
-    Ajuste::Movimiento { angulo: 90.0, distancia: 10.0, centrado: false }.aplicar(&mut c, &base, None);
+    Ajuste::Movimiento { angulo: 90.0, distancia: 10.0, centrado: false, borde: Borde::Extender }
+        .aplicar(&mut c, &base, None);
     assert!(luz(&c, 50, 55) > 10 && luz(&c, 50, 45) == 0, "sin centrar va hacia un solo lado");
-    Ajuste::Radial { angulo: 20.0, centro: [0.0, 0.0] }.aplicar(&mut c, &base, None);
+    Ajuste::Radial { angulo: 20.0, centro: [0.0, 0.0], borde: Borde::Extender }.aplicar(&mut c, &base, None);
     assert_eq!(luz(&c, 50, 50), 255, "el centro no se mueve");
     assert!(luz(&c, 80, 53) > 5 && luz(&c, 77, 50) == 0, "gira sin acercarse");
     Ajuste::Zoom { cantidad: 50.0, centro: [0.0, 0.0] }.aplicar(&mut c, &base, None);
     assert!(luz(&c, 85, 50) > 5 && luz(&c, 80, 54) == 0, "se estira desde el centro");
-    Ajuste::Lente { radio: 5.0, brillo: 0.0 }.aplicar(&mut c, &base, None);
+    Ajuste::Lente { radio: 5.0, brillo: 0.0, borde: Borde::Extender }.aplicar(&mut c, &base, None);
     let suma: u32 = c.extraer(Area::new(40, 40, 61, 61)).iter().map(|p| p[0] as u32).sum();
     assert!((200..=310).contains(&suma) && luz(&c, 50, 45) == luz(&c, 50, 50) && luz(&c, 54, 54) == 0, "{suma}");
     // La mediana borra el punto suelto y conserva los bordes.
@@ -524,4 +526,56 @@ fn la_resolucion_se_guarda_y_se_lee() {
     assert_eq!(archivo::abrir(&dir.join("a.png")).unwrap().color_en(4, 2), ROJO);
     assert_eq!(archivo::medidas(&dir.join("a.png")), Some((5, 3)));
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn con_borde(borde: Borde) -> [Ajuste; 4] {
+    let centro = [0.0, 0.0];
+    [
+        Ajuste::Desenfoque { radio: 12.0, borde },
+        Ajuste::Movimiento { angulo: 45.0, distancia: 20.0, centrado: true, borde },
+        Ajuste::Radial { angulo: 30.0, centro, borde },
+        Ajuste::Lente { radio: 8.0, brillo: 40.0, borde },
+    ]
+}
+
+#[test]
+fn bordes_de_los_desenfoques() {
+    let liso = [40, 90, 200, 255];
+    let d = Documento::nuevo(80, 60, Some(liso));
+    let mut c = d.capa().clone();
+    let igual = |p: &Px| (0..4).all(|i| p[i].abs_diff(liso[i]) <= 1);
+    for borde in [Borde::Extender, Borde::Reflejar] {
+        for a in con_borde(borde) {
+            a.aplicar(&mut c, d.capa(), None);
+            assert!(c.pixeles().iter().all(igual), "{a:?}");
+        }
+    }
+    for a in con_borde(Borde::Transparente) {
+        a.aplicar(&mut c, d.capa(), None);
+        let esquina = c.px(0, 0);
+        assert!(esquina[3] < 230, "{a:?} {esquina:?}");
+        // Sin halos oscuros: baja el alfa pero el color se mantiene.
+        assert!(esquina[3] == 0 || (0..3).all(|i| esquina[i].abs_diff(liso[i]) <= 2), "{a:?} {esquina:?}");
+    }
+    // Reflejar se distingue de extender cuando hay algo cerca del borde.
+    let pix: Vec<Px> = (0..80 * 60).map(|i| if i % 80 < 3 { BLANCO } else { [0, 0, 0, 255] }).collect();
+    let base = Capa::desde_pixeles("p", 80, 60, &pix);
+    let luz = |borde| {
+        let mut c = base.clone();
+        Ajuste::Desenfoque { radio: 12.0, borde }.aplicar(&mut c, &base, None);
+        c.px(0, 30)[0]
+    };
+    assert!(luz(Borde::Extender) > luz(Borde::Reflejar) + 20);
+}
+
+#[test]
+fn borde_transparente_del_gaussiano_es_simetrico() {
+    // Una sola pasada no basta: lo que se derrama fuera tiene que poder volver.
+    let d = Documento::nuevo(200, 9, Some(BLANCO));
+    let mut c = d.capa().clone();
+    Ajuste::Desenfoque { radio: 20.0, borde: Borde::Transparente }.aplicar(&mut c, d.capa(), None);
+    let (a, medio) = (c.px(0, 4)[3], c.px(100, 4)[3]);
+    let vertical = c.px(100, 0)[3];
+    assert_eq!(c.px(0, 4), c.px(199, 4));
+    assert!(medio > a && vertical <= medio, "{a} {medio}");
 }

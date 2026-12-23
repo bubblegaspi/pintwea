@@ -1,5 +1,5 @@
 //! Tiempos con una imagen 4K de 5 capas: `cargo run --release -p nucleo --example velocidad`
-use nucleo::filtros::Ajuste;
+use nucleo::filtros::{Ajuste, Borde};
 use nucleo::flotante::Flotante;
 use nucleo::trazo::{Punta, Tinta, Trazo};
 use nucleo::*;
@@ -55,15 +55,15 @@ fn main() {
     let base = d.capa().clone();
     for radio in [5.0, 100.0] {
         medir(&format!("desenfoque de radio {radio}, imagen entera"), 5, || {
-            Ajuste::Desenfoque { radio }.aplicar(d.capa_mut(), &base, None)
+            Ajuste::Desenfoque { radio, borde: Borde::Extender }.aplicar(d.capa_mut(), &base, None)
         });
     }
     let c = [0.0, 0.0];
     for a in [
-        Ajuste::Movimiento { angulo: 25.0, distancia: 100.0, centrado: true },
-        Ajuste::Radial { angulo: 10.0, centro: c },
+        Ajuste::Movimiento { angulo: 25.0, distancia: 100.0, centrado: true, borde: Borde::Extender },
+        Ajuste::Radial { angulo: 10.0, centro: c, borde: Borde::Extender },
         Ajuste::Zoom { cantidad: 30.0, centro: c },
-        Ajuste::Lente { radio: 30.0, brillo: 30.0 },
+        Ajuste::Lente { radio: 30.0, brillo: 30.0, borde: Borde::Extender },
         Ajuste::Superficie { radio: 10.0, umbral: 30.0 },
         Ajuste::Fragmentos { cantidad: 8.0, distancia: 20.0, giro: 0.0 },
         Ajuste::Mediana { radio: 10.0, percentil: 50.0 },

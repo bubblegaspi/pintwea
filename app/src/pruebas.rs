@@ -4,7 +4,7 @@ use crate::app::{App, Dialogo, Orden};
 use crate::herramientas::Herramienta as H;
 use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, vec2};
 use egui_kittest::{Harness, kittest::Queryable};
-use nucleo::filtros::Ajuste;
+use nucleo::filtros::{Ajuste, Borde};
 use nucleo::{Combinar, Documento};
 
 const NEGRO: [u8; 4] = [0, 0, 0, 255];
@@ -350,7 +350,7 @@ fn recorrer_toda_la_interfaz() {
         Orden::Redimensionar,
         Orden::TamanoLienzo,
         Orden::Atajos,
-        Orden::Ajustar(Ajuste::Desenfoque { radio: 5.0 }),
+        Orden::Ajustar(Ajuste::Desenfoque { radio: 5.0, borde: Borde::Extender }),
         Orden::Ajustar(Ajuste::Enfocar { radio: 3.0, cantidad: 80.0 }),
         Orden::Ajustar(Ajuste::Pixelar { lado: 10 }),
         Orden::Ajustar(Ajuste::TonoSaturacion { tono: 90.0, saturacion: 10.0, luz: 0.0 }),
@@ -452,7 +452,7 @@ fn galeria() {
     captura(&mut t, "lazo");
     t.state_mut().herramienta = H::Varita;
     t.state_mut().op.modo_sel = Combinar::Reemplazar;
-    orden(&mut t, Orden::Ajustar(Ajuste::Desenfoque { radio: 14.0 }));
+    orden(&mut t, Orden::Ajustar(Ajuste::Desenfoque { radio: 14.0, borde: Borde::Extender }));
     captura(&mut t, "desenfoque");
     t.get_by_label("Cancelar").click();
     t.run_steps(2);
@@ -680,7 +680,7 @@ fn ajustes_en_segundo_plano() {
     assert!(oscuro[0] < 210);
     assert_eq!(t.state_mut().p().hist.pasos().last().unwrap().nombre, "Brillo y contraste");
     // Cancelar sin esperar: un resultado que llega tarde no cambia la imagen.
-    t.state_mut().ejecutar(&ctx, Orden::Ajustar(Ajuste::Desenfoque { radio: 100.0 }));
+    t.state_mut().ejecutar(&ctx, Orden::Ajustar(Ajuste::Desenfoque { radio: 100.0, borde: Borde::Extender }));
     t.step();
     tecla(&mut t, Modifiers::NONE, Key::Escape);
     std::thread::sleep(std::time::Duration::from_millis(100));

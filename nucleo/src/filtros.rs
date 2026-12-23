@@ -4,29 +4,66 @@ use crate::{Area, Capa, Mascara, NADA, Px};
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
+/// Que ven los desenfoques mas alla del borde de la imagen.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Borde {
+    /// Se repite el ultimo pixel.
+    #[default]
+    Extender,
+    Reflejar,
+    Transparente,
+}
+
+impl Borde {
+    /// Posicion dentro de 0..n de la que se lee `i`. `Transparente` lo resuelve quien llama.
+    #[inline]
+    pub(crate) fn indice(self, i: isize, n: isize) -> usize {
+        if self == Borde::Reflejar {
+            let m = i.rem_euclid(2 * n);
+            m.min(2 * n - 1 - m) as usize
+        } else {
+            i.clamp(0, n - 1) as usize
+        }
+    }
+}
+
 /// Desenfoque gaussiano (tres pasadas de caja, tarda lo mismo con cualquier radio).
 /// Los bordes repiten el ultimo pixel.
 pub fn gauss(v: &mut Vec<[f32; 4]>, w: usize, h: usize, sigma: f32) {
+    gauss_con(v, w, h, sigma, Borde::Extender);
+}
+
+fn gauss_con(v: &mut Vec<[f32; 4]>, w: usize, h: usize, sigma: f32, borde: Borde) {
     if sigma <= 0.0 || w == 0 || h == 0 {
         return;
     }
     let radio = ((4.0 * sigma * sigma + 1.0).sqrt() - 1.0) / 2.0;
-    filas(v, w, radio);
+    filas(v, w, radio, borde);
     let mut t = trasponer(v, w, h);
-    filas(&mut t, h, radio);
+    filas(&mut t, h, radio, borde);
     *v = trasponer(&t, h, w);
 }
 
-fn filas(v: &mut [[f32; 4]], w: usize, radio: f32) {
+fn filas(v: &mut [[f32; 4]], w: usize, radio: f32, borde: Borde) {
     let m = radio.floor() as isize;
     let f = radio - m as f32;
     let k = 1.0 / (2.0 * radio + 1.0);
+    // Con borde transparente se agrega sitio para lo que se derrama entre una pasada y otra.
+    let margen = if borde == Borde::Transparente { 3 * (m as usize + 1) } else { 0 };
+    let n = w + 2 * margen;
     v.par_chunks_mut(w).for_each_init(
-        || vec![[0f32; 4]; w],
-        |tmp, fila| {
+        || (vec![[0f32; 4]; n], vec![[0f32; 4]; n]),
+        |(tmp, ancha), original| {
+            let fila: &mut [[f32; 4]] = if margen == 0 {
+                &mut *original
+            } else {
+                ancha.fill([0.0; 4]);
+                ancha[margen..margen + w].copy_from_slice(original);
+                &mut ancha[..]
+            };
             for _ in 0..3 {
                 tmp.copy_from_slice(fila);
-                let en = |i: isize| tmp[i.clamp(0, w as isize - 1) as usize];
+                let en = |i: isize| tmp[borde.indice(i, n as isize)];
                 let mut suma = [0f64; 4];
                 for i in -m..=m {
                     let p = en(i);
@@ -42,6 +79,9 @@ fn filas(v: &mut [[f32; 4]], w: usize, radio: f32) {
                         suma[c] += (b[c] - viejo[c]) as f64;
                     }
                 }
+            }
+            if margen > 0 {
+                original.copy_from_slice(&ancha[margen..margen + w]);
             }
         },
     );
@@ -77,10 +117,10 @@ impl Recorte {
 }
 
 /// Desenfoca solo `area`, leyendo el margen necesario alrededor.
-pub fn desenfocar(base: &Capa, area: Area, sigma: f32) -> Recorte {
+pub fn desenfocar(base: &Capa, area: Area, sigma: f32, borde: Borde) -> Recorte {
     let area = area.crecer((sigma * 3.0).ceil() as i32 + 2).cortar(base.area());
     let mut v: Vec<_> = base.extraer(area).par_iter().map(|&p| premultiplicar(p)).collect();
-    gauss(&mut v, area.ancho(), area.alto(), sigma);
+    gauss_con(&mut v, area.ancho(), area.alto(), sigma, borde);
     Recorte { area, pix: v.par_iter().map(|&p| despremultiplicar(p)).collect() }
 }
 
@@ -88,6 +128,7 @@ pub fn desenfocar(base: &Capa, area: Area, sigma: f32) -> Recorte {
 pub enum Ajuste {
     Desenfoque {
         radio: f32,
+        borde: Borde,
     },
     Enfocar {
         radio: f32,
@@ -98,11 +139,13 @@ pub enum Ajuste {
         angulo: f32,
         distancia: f32,
         centrado: bool,
+        borde: Borde,
     },
     /// Los centros van de -100 a 100 desde el medio de la imagen.
     Radial {
         angulo: f32,
         centro: [f32; 2],
+        borde: Borde,
     },
     Zoom {
         cantidad: f32,
@@ -111,6 +154,7 @@ pub enum Ajuste {
     Lente {
         radio: f32,
         brillo: f32,
+        borde: Borde,
     },
     Superficie {
         radio: f32,
@@ -203,13 +247,13 @@ impl Ajuste {
         };
         let gris = |c: [f32; 3]| 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
         match *self {
-            Ajuste::Desenfoque { radio } => {
+            Ajuste::Desenfoque { radio, borde } => {
                 // El radio que ve el usuario equivale a unas dos desviaciones.
-                let r = desenfocar(base, area, radio / 2.0);
+                let r = desenfocar(base, area, radio / 2.0, borde);
                 capa.aplicar(base, area, sel, |x, y, _| r.en(x, y));
             }
             Ajuste::Enfocar { radio, cantidad } => {
-                let r = desenfocar(base, area, radio / 2.0);
+                let r = desenfocar(base, area, radio / 2.0, Borde::Extender);
                 let k = cantidad / 100.0;
                 capa.aplicar(base, area, sel, |x, y, p| {
                     let b = r.en(x, y);
@@ -233,12 +277,12 @@ impl Ajuste {
                 let area = area.cortar(base.area());
                 let entero = |v: f32| v.round() as i32;
                 let r = match *self {
-                    Ajuste::Movimiento { angulo, distancia, centrado } => {
-                        efectos::movimiento(base, area, angulo, distancia, centrado, no)
+                    Ajuste::Movimiento { angulo, distancia, centrado, borde } => {
+                        efectos::movimiento(base, area, angulo, distancia, centrado, borde, no)
                     }
-                    Ajuste::Radial { angulo, centro } => efectos::radial(base, area, angulo, centro, no),
+                    Ajuste::Radial { angulo, centro, borde } => efectos::radial(base, area, angulo, centro, borde, no),
                     Ajuste::Zoom { cantidad, centro } => efectos::zoom(base, area, cantidad, centro, no),
-                    Ajuste::Lente { radio, brillo } => efectos::lente(base, area, radio, brillo, no),
+                    Ajuste::Lente { radio, brillo, borde } => efectos::lente(base, area, radio, brillo, borde, no),
                     Ajuste::Superficie { radio, umbral } => efectos::superficie(base, area, entero(radio), umbral, no),
                     Ajuste::Fragmentos { cantidad, distancia, giro } => {
                         efectos::fragmentos(base, area, entero(cantidad), distancia, giro, no)

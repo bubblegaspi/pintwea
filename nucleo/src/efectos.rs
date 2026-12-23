@@ -1,25 +1,40 @@
 //! Desenfoques y ruido que miran los vecinos de cada pixel.
-use crate::filtros::Recorte;
+use crate::filtros::{Borde, Recorte};
 use crate::mezcla::{despremultiplicar, premultiplicar};
 use crate::{Area, Capa, NADA, Px};
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
-/// Capa entera lista para leer en cualquier punto. Fuera del borde repite el ultimo pixel.
+/// Capa entera lista para leer en cualquier punto. Lo de fuera lo decide `borde`.
 struct Fuente {
     w: i32,
     h: i32,
     v: Vec<[f32; 4]>,
+    borde: Borde,
 }
 
 impl Fuente {
-    fn nueva(c: &Capa) -> Self {
-        Self { w: c.w as i32, h: c.h as i32, v: c.pixeles().par_iter().map(|&p| premultiplicar(p)).collect() }
+    fn nueva(c: &Capa, borde: Borde) -> Self {
+        let v = c.pixeles().par_iter().map(|&p| premultiplicar(p)).collect();
+        Self { w: c.w as i32, h: c.h as i32, v, borde }
     }
 
     #[inline]
     fn px(&self, x: i32, y: i32) -> &[f32; 4] {
-        &self.v[(y.clamp(0, self.h - 1) * self.w + x.clamp(0, self.w - 1)) as usize]
+        if (x as u32) < self.w as u32 && (y as u32) < self.h as u32 {
+            &self.v[(y * self.w + x) as usize]
+        } else {
+            self.fuera(x, y)
+        }
+    }
+
+    #[cold]
+    fn fuera(&self, x: i32, y: i32) -> &[f32; 4] {
+        if self.borde == Borde::Transparente {
+            return &[0.0; 4];
+        }
+        let x = self.borde.indice(x as isize, self.w as isize);
+        &self.v[self.borde.indice(y as isize, self.h as isize) * self.w as usize + x]
     }
 
     /// Suma a `t` el color interpolado en (`x`, `y`), donde el centro del pixel 0 es 0.5.
@@ -68,6 +83,7 @@ fn promedio(s: &Fuente, n: i32, f: impl Fn(i32) -> [f32; 2]) -> Px {
 fn camino(
     c: &Capa,
     area: Area,
+    borde: Borde,
     no: &AtomicBool,
     desde: f32,
     largo: impl Fn([f32; 2]) -> f32 + Sync,
@@ -75,7 +91,7 @@ fn camino(
 ) -> Recorte {
     let muestras = |q| largo(q).sqrt().ceil().clamp(1.0, 40.0);
     let medio = |x: i32, y: i32| [x as f32 + 0.5, y as f32 + 0.5];
-    let mut s = Fuente::nueva(c);
+    let mut s = Fuente::nueva(c, borde);
     // Primera pasada: un tramo corto, tan largo como la separacion entre muestras de la segunda.
     let mut v = vec![[0f32; 4]; s.v.len()];
     v.par_chunks_mut(c.w).enumerate().for_each(|(y, fila)| {
@@ -100,10 +116,18 @@ fn camino(
     })
 }
 
-pub fn movimiento(c: &Capa, area: Area, angulo: f32, distancia: f32, centrado: bool, no: &AtomicBool) -> Recorte {
+pub fn movimiento(
+    c: &Capa,
+    area: Area,
+    angulo: f32,
+    distancia: f32,
+    centrado: bool,
+    borde: Borde,
+    no: &AtomicBool,
+) -> Recorte {
     let (dy, dx) = angulo.to_radians().sin_cos();
     let desde = if centrado { -0.5 } else { 0.0 };
-    camino(c, area, no, desde, |_| distancia, |q, t| [q[0] + dx * distancia * t, q[1] - dy * distancia * t])
+    camino(c, area, borde, no, desde, |_| distancia, |q, t| [q[0] + dx * distancia * t, q[1] - dy * distancia * t])
 }
 
 /// Centro en pixeles a partir de -100..100 %.
@@ -111,11 +135,11 @@ fn centro(c: &Capa, p: [f32; 2]) -> [f32; 2] {
     [c.w as f32 * (0.5 + p[0] / 200.0), c.h as f32 * (0.5 + p[1] / 200.0)]
 }
 
-pub fn radial(c: &Capa, area: Area, angulo: f32, pos: [f32; 2], no: &AtomicBool) -> Recorte {
+pub fn radial(c: &Capa, area: Area, angulo: f32, pos: [f32; 2], borde: Borde, no: &AtomicBool) -> Recorte {
     let o = centro(c, pos);
     let total = angulo.to_radians();
     let largo = |q: [f32; 2]| (q[0] - o[0]).hypot(q[1] - o[1]) * total;
-    camino(c, area, no, -0.5, largo, |q, t| {
+    camino(c, area, borde, no, -0.5, largo, |q, t| {
         let d = [q[0] - o[0], q[1] - o[1]];
         let (sn, cs) = (total * t).sin_cos();
         [o[0] + d[0] * cs - d[1] * sn, o[1] + d[0] * sn + d[1] * cs]
@@ -126,14 +150,14 @@ pub fn zoom(c: &Capa, area: Area, cantidad: f32, pos: [f32; 2], no: &AtomicBool)
     let o = centro(c, pos);
     let k = 1.0 - cantidad / 100.0 * 0.5;
     let largo = |q: [f32; 2]| (q[0] - o[0]).hypot(q[1] - o[1]) * (1.0 - k);
-    camino(c, area, no, 0.0, largo, |q, t| {
+    camino(c, area, Borde::Extender, no, 0.0, largo, |q, t| {
         let e = k.powf(t);
         [o[0] + (q[0] - o[0]) * e, o[1] + (q[1] - o[1]) * e]
     })
 }
 
 pub fn fragmentos(c: &Capa, area: Area, cantidad: i32, distancia: f32, giro: f32, no: &AtomicBool) -> Recorte {
-    let s = Fuente::nueva(c);
+    let s = Fuente::nueva(c, Borde::Extender);
     let v: Vec<[f32; 2]> = (0..cantidad.max(1))
         .map(|i| (giro.to_radians() + i as f32 / cantidad as f32 * std::f32::consts::TAU).sin_cos())
         .map(|(sn, cs)| [cs * distancia, -sn * distancia])
@@ -144,12 +168,12 @@ pub fn fragmentos(c: &Capa, area: Area, cantidad: i32, distancia: f32, giro: f32
 }
 
 /// Desenfoque de lente: promedia un disco. Con `brillo` (0 a 100) las luces pesan mas y forman circulos.
-pub fn lente(c: &Capa, area: Area, radio: f32, brillo: f32, no: &AtomicBool) -> Recorte {
+pub fn lente(c: &Capa, area: Area, radio: f32, brillo: f32, borde: Borde, no: &AtomicBool) -> Recorte {
     let g = 1.0 + brillo / 100.0 * 5.0;
     let m = radio.ceil() as i32;
     let zona = area.crecer(m + 1);
     let w = zona.ancho();
-    let mut s = Fuente::nueva(c);
+    let mut s = Fuente::nueva(c, borde);
     if g > 1.0 {
         s.v.par_iter_mut().for_each(|p| {
             let a = p[3].max(1e-3);

@@ -1,15 +1,18 @@
 //! Controles de cada ajuste y efecto, y sus valores iniciales.
 use eframe::egui::{self, Color32, Rect, Sense, Slider, Stroke, StrokeKind, Ui, pos2, vec2};
-use nucleo::filtros::Ajuste;
+use nucleo::filtros::{Ajuste, Borde};
 
 const MEDIO: [f32; 2] = [0.0, 0.0];
+const EXTENDER: Borde = Borde::Extender;
+const BORDES: [(Borde, &str); 3] =
+    [(Borde::Extender, "Extender"), (Borde::Reflejar, "Reflejar"), (Borde::Transparente, "Transparente")];
 
 pub const DESENFOQUES: [Ajuste; 8] = [
-    Ajuste::Desenfoque { radio: 5.0 },
-    Ajuste::Movimiento { angulo: 25.0, distancia: 10.0, centrado: true },
-    Ajuste::Radial { angulo: 2.0, centro: MEDIO },
+    Ajuste::Desenfoque { radio: 5.0, borde: EXTENDER },
+    Ajuste::Movimiento { angulo: 25.0, distancia: 10.0, centrado: true, borde: EXTENDER },
+    Ajuste::Radial { angulo: 2.0, centro: MEDIO, borde: EXTENDER },
     Ajuste::Zoom { cantidad: 10.0, centro: MEDIO },
-    Ajuste::Lente { radio: 8.0, brillo: 0.0 },
+    Ajuste::Lente { radio: 8.0, brillo: 0.0, borde: EXTENDER },
     Ajuste::Superficie { radio: 6.0, umbral: 15.0 },
     Ajuste::Mediana { radio: 5.0, percentil: 50.0 },
     Ajuste::Fragmentos { cantidad: 4.0, distancia: 8.0, giro: 0.0 },
@@ -35,23 +38,29 @@ fn inicial(a: &Ajuste) -> Option<Ajuste> {
 
 pub fn controles(ui: &mut Ui, a: &mut Ajuste) {
     match a {
-        Ajuste::Desenfoque { radio } => fila(ui, "Radio", radio, 0.0..=200.0),
-        Ajuste::Movimiento { angulo, distancia, centrado } => {
+        Ajuste::Desenfoque { radio, borde } => {
+            fila(ui, "Radio", radio, 0.0..=200.0);
+            bordes(ui, borde);
+        }
+        Ajuste::Movimiento { angulo, distancia, centrado, borde } => {
             dial(ui, "Ángulo", angulo);
             fila(ui, "Distancia", distancia, 1.0..=200.0);
             ui.checkbox(centrado, "Centrado").on_hover_text("Hacia los dos lados en lugar de uno solo");
+            bordes(ui, borde);
         }
-        Ajuste::Radial { angulo, centro } => {
+        Ajuste::Radial { angulo, centro, borde } => {
             fila(ui, "Ángulo", angulo, 0.0..=180.0);
             punto(ui, centro);
+            bordes(ui, borde);
         }
         Ajuste::Zoom { cantidad, centro } => {
             fila(ui, "Cantidad", cantidad, 0.0..=100.0);
             punto(ui, centro);
         }
-        Ajuste::Lente { radio, brillo } => {
+        Ajuste::Lente { radio, brillo, borde } => {
             fila(ui, "Radio", radio, 1.0..=100.0);
             fila(ui, "Realce de luces", brillo, 0.0..=100.0);
+            bordes(ui, borde);
         }
         Ajuste::Superficie { radio, umbral } => {
             fila(ui, "Radio", radio, 1.0..=100.0);
@@ -126,6 +135,25 @@ fn fila(ui: &mut Ui, t: &str, v: &mut f32, r: std::ops::RangeInclusive<f32>) {
         ui.spacing_mut().slider_width = 150.0;
         ui.add(Slider::new(v, r).fixed_decimals(0)).labelled_by(l.id);
     });
+}
+
+fn lista<T: PartialEq + Copy>(ui: &mut Ui, t: &str, v: &mut T, opciones: &[(T, &str)]) {
+    ui.horizontal(|ui| {
+        let l = etiqueta(ui, t);
+        let actual = opciones.iter().find(|o| o.0 == *v).map_or("", |o| o.1);
+        let caja = egui::ComboBox::from_id_salt(t).selected_text(actual).width(150.0);
+        caja.show_ui(ui, |ui| {
+            for &(valor, nombre) in opciones {
+                ui.selectable_value(v, valor, nombre);
+            }
+        })
+        .response
+        .labelled_by(l.id);
+    });
+}
+
+fn bordes(ui: &mut Ui, v: &mut Borde) {
+    lista(ui, "Bordes", v, &BORDES);
 }
 
 /// Angulo en grados, eligiendo la direccion con el mouse.
