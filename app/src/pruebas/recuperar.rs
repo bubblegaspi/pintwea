@@ -37,7 +37,7 @@ fn sesion(d: &Temporal, plazos: Plazos) -> Harness<'static, App> {
     let carpetas = Carpetas::en(&d.0);
     let mut t = Harness::builder().with_size(vec2(1280.0, 800.0)).wgpu().build_eframe(|cc| {
         let mut a = App::nueva(&cc.egui_ctx, vec![]);
-        a.activar_memoria(&cc.egui_ctx, Some(carpetas), plazos);
+        a.activar_memoria(&cc.egui_ctx, Some(carpetas), Some(plazos));
         a.pestanas.clear();
         a.agregar("prueba".into(), None, Documento::nuevo(300, 200, Some(BLANCO)));
         a
@@ -509,4 +509,17 @@ fn medir_copia_4k() {
         app.state_mut().salir = true;
         app.state_mut().terminar_memoria();
     }
+}
+
+/// El hilo ya en marcha pasa a los plazos nuevos.
+#[test]
+fn cambiar_los_plazos_con_la_app_abierta() {
+    let d = Temporal::nuevo("plazos");
+    let ms = Duration::from_millis;
+    let mut t = sesion(&d, Plazos { quieto: ms(600_000), minimo: ms(0), tope: ms(600_000), ..Plazos::default() });
+    trazo(&mut t, 50.0);
+    reposar(&mut t);
+    assert!(hallar(&d, "copia").is_empty(), "faltan diez minutos");
+    t.state().memoria.trabajador.as_ref().unwrap().cambiar_plazos(rapido());
+    esperar(&mut t, |_| hallar(&d, "copia").len() == 1);
 }

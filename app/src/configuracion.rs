@@ -2,6 +2,7 @@
 //! «Cancelar» lo deja como estaba al abrirla.
 use crate::app::{App, Fin, Orden};
 use crate::color::{Barras, Partes};
+use crate::elegir::{TIPOS, tipo_de};
 use crate::iconos::Glifo;
 use crate::iconos_menu::{self, Dibujo, icono};
 use crate::inicio::Inicio;
@@ -28,6 +29,12 @@ pub struct Preferencias {
     /// Tamano del lienzo en blanco, y si no lleva fondo.
     pub lienzo: [usize; 2],
     pub transparente: bool,
+    /// Extension que se propone para una imagen de una capa; sin ella, la ultima que se uso.
+    pub formato: Option<String>,
+    pub calidad: u8,
+    /// Segundos entre copias de recuperacion y dias que se conservan.
+    pub copia_cada: u32,
+    pub copia_dias: u32,
 }
 
 impl Default for Preferencias {
@@ -40,10 +47,22 @@ impl Default for Preferencias {
             inicio: Inicio::default(),
             lienzo: [1280, 720],
             transparente: false,
+            formato: None,
+            calidad: nucleo::archivo::CALIDAD,
+            copia_cada: 30,
+            copia_dias: 30,
         }
     }
 }
 
+const COPIA_CADA: [(u32, &str); 5] = [
+    (15, "Cada 15 segundos"),
+    (30, "Cada 30 segundos"),
+    (60, "Cada minuto"),
+    (300, "Cada 5 minutos"),
+    (600, "Cada 10 minutos"),
+];
+const COPIA_DIAS: [(u32, &str); 4] = [(1, "Un día"), (7, "Una semana"), (30, "Un mes"), (90, "Tres meses")];
 /// Uno mas grande haria lento cada arranque; para eso esta «Imagen nueva».
 const LADO: RangeInclusive<usize> = 1..=8192;
 /// Mas abajo las lineas taparian la imagen.
@@ -52,7 +71,7 @@ const CUADRICULA: RangeInclusive<u32> = 300..=(ZOOM_MAX * 100.0) as u32;
 impl Preferencias {
     /// Para el archivo de ajustes.
     pub fn lineas(&self) -> Vec<(&'static str, String)> {
-        vec![
+        let mut v = vec![
             ("tema", self.tema.clave().into()),
             ("cuadricula", self.cuadricula.to_string()),
             ("cuadricula_desde", self.cuadricula_desde.to_string()),
@@ -63,7 +82,12 @@ impl Preferencias {
             ("lienzo_ancho", self.lienzo[0].to_string()),
             ("lienzo_alto", self.lienzo[1].to_string()),
             ("lienzo_transparente", self.transparente.to_string()),
-        ]
+            ("calidad_jpg", self.calidad.to_string()),
+            ("copia_cada", self.copia_cada.to_string()),
+            ("copia_dias", self.copia_dias.to_string()),
+        ];
+        v.extend(self.formato.clone().map(|f| ("formato_propuesto", f)));
+        v
     }
 
     /// Lo que no se entiende se queda como viene.
@@ -81,6 +105,10 @@ impl Preferencias {
             "lienzo_ancho" => poner(&mut self.lienzo[0], v, |n| LADO.contains(n)),
             "lienzo_alto" => poner(&mut self.lienzo[1], v, |n| LADO.contains(n)),
             "lienzo_transparente" => poner(&mut self.transparente, v, |_| true),
+            "calidad_jpg" => poner(&mut self.calidad, v, |n| (1..=100).contains(n)),
+            "copia_cada" => poner(&mut self.copia_cada, v, |n| COPIA_CADA.iter().any(|c| c.0 == *n)),
+            "copia_dias" => poner(&mut self.copia_dias, v, |n| COPIA_DIAS.iter().any(|c| c.0 == *n)),
+            "formato_propuesto" => self.formato = tipo_de(v).map(|t| TIPOS[t].extensiones[0].into()),
             _ => {}
         }
     }
@@ -98,10 +126,12 @@ pub enum Seccion {
     Lienzo,
     Color,
     Inicio,
+    Guardado,
 }
 
 impl Seccion {
-    pub const TODAS: [Seccion; 4] = [Seccion::Apariencia, Seccion::Lienzo, Seccion::Color, Seccion::Inicio];
+    pub const TODAS: [Seccion; 5] =
+        [Seccion::Apariencia, Seccion::Lienzo, Seccion::Color, Seccion::Inicio, Seccion::Guardado];
 
     pub fn nombre(self) -> &'static str {
         match self {
@@ -109,12 +139,13 @@ impl Seccion {
             Seccion::Lienzo => "Lienzo",
             Seccion::Color => "Color",
             Seccion::Inicio => "Al abrir",
+            Seccion::Guardado => "Guardado",
         }
     }
 }
 
 pub const ANCHO: f32 = 520.0;
-const ALTO: f32 = 190.0;
+const ALTO: f32 = 225.0;
 const LISTA: f32 = 120.0;
 const ETIQUETA: f32 = 180.0;
 const CAMPO: f32 = 190.0;
@@ -165,6 +196,7 @@ impl Ventana {
                 Seccion::Lienzo => lienzo(ui, &mut a.pref),
                 Seccion::Color => color(ui, a),
                 Seccion::Inicio => inicio(ui, &mut a.pref),
+                Seccion::Guardado => guardado(ui, &mut a.pref),
             });
         });
         ui.separator();
@@ -230,6 +262,21 @@ fn inicio(ui: &mut Ui, p: &mut Preferencias) {
     if (p.lienzo, p.transparente) != antes {
         crate::nueva::olvidar(ui.ctx());
     }
+}
+
+fn guardado(ui: &mut Ui, p: &mut Preferencias) {
+    let mut formatos = vec![(None, "El último que usaste")];
+    formatos.extend(TIPOS.iter().map(|t| (Some(t.extensiones[0].to_string()), t.nombre)));
+    lista(ui, "Formato propuesto", &mut p.formato, &formatos);
+    fila(ui, "Calidad de JPG propuesta", |ui| {
+        ui.add(egui::Slider::new(&mut p.calidad, 1..=100)).accessible_name("Calidad de JPG propuesta")
+    });
+    let nota = "El formato es para imágenes de una sola capa. Con varias se propone el último que usaste con capas.";
+    ui.label(RichText::new(nota).weak());
+    ui.add_space(4.0);
+    lista(ui, "Copias de recuperación", &mut p.copia_cada, &COPIA_CADA);
+    lista(ui, "Conservarlas", &mut p.copia_dias, &COPIA_DIAS);
+    ui.label(RichText::new("Son las que se ofrecen si Pintwea se cerró sin guardar.").weak());
 }
 
 fn fila<R>(ui: &mut Ui, etiqueta: &str, f: impl FnOnce(&mut Ui) -> R) -> R {

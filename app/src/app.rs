@@ -12,7 +12,7 @@ use crate::nueva::Nueva;
 use crate::numero::{self, MAX_PX};
 use crate::pestana::{Entorno, Pestana, miniatura};
 use crate::recordar::Carpetas;
-use crate::recuperar::{self, Abandonada, Memoria, Plazos};
+use crate::recuperar::{self, Abandonada, Memoria};
 use crate::suave;
 use crate::traer::{self, Fallo, Lote, Origen, Traida};
 use crate::vista::Texturas;
@@ -235,8 +235,8 @@ pub struct App {
     miniaturas: Vec<(Capa, TextureHandle)>,
     pub dialogo: Option<Dialogo>,
     renombrando: Option<(usize, String)>,
-    /// La ultima calidad de JPG elegida.
-    calidad: u8,
+    /// La ultima calidad de JPG elegida; al principio, la de las preferencias.
+    calidad: Option<u8>,
     /// La ultima pestana que se desplazo hasta quedar a la vista.
     pestana_vista: u64,
     capa_arrastrada: Option<usize>,
@@ -284,7 +284,7 @@ impl App {
             miniaturas: vec![],
             dialogo: None,
             renombrando: None,
-            calidad: archivo::CALIDAD,
+            calidad: None,
             pestana_vista: 0,
             capa_arrastrada: None,
             calculo: None,
@@ -308,7 +308,7 @@ impl App {
             copiado: None,
             lista_fuentes: Default::default(),
         };
-        a.activar_memoria(ctx, Carpetas::del_usuario(), Plazos::default());
+        a.activar_memoria(ctx, Carpetas::del_usuario(), None);
         a.empezar(ctx, rutas);
         a
     }
@@ -396,7 +396,7 @@ impl App {
         p.fijar_figura();
         p.cancelar();
         let (id, paso, doc, calidad) = (p.id, p.hist.id(), p.doc.clone(), p.calidad);
-        let ultima = self.calidad;
+        let ultima = self.calidad.unwrap_or(self.memoria.ajustes.pref.calidad);
         let p = self.p();
         let con_capas = doc.capas.len() > 1;
         // Con capas nuevas en un PNG se pregunta, para no aplanar sin avisar.
@@ -408,10 +408,7 @@ impl App {
         let extension = p.ruta.as_ref().and_then(|r| r.extension()).unwrap_or_default().to_string_lossy();
         let propio = elegir::tipo_de(&extension)
             .filter(|_| !con_capas || p.ruta.as_ref().is_some_and(|r| archivo::guarda_capas(r)));
-        let a = &self.memoria.ajustes;
-        let (ultimo, normal) = if con_capas { (&a.formato_capas, "ora") } else { (&a.formato, "png") };
-        let tipo =
-            propio.or_else(|| elegir::tipo_de(ultimo.as_ref()?)).or_else(|| elegir::tipo_de(normal)).unwrap_or(0);
+        let tipo = propio.unwrap_or_else(|| self.memoria.ajustes.tipo(con_capas));
         if directa.is_none() && con_capas && !como {
             self.avisar("La imagen tiene capas: OpenRaster (.ora) las conserva, los demás formatos las juntan");
         }
@@ -1862,7 +1859,14 @@ impl App {
                 let b = suave::principal("Entendido");
                 if ui.add(b).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) { Fin::Cancelar } else { Fin::Seguir }
             }
-            Dialogo::Preferencias(v) => v.cuerpo(ui, &mut self.memoria.ajustes),
+            Dialogo::Preferencias(v) => {
+                let calidad = self.memoria.ajustes.pref.calidad;
+                let fin = v.cuerpo(ui, &mut self.memoria.ajustes);
+                if self.memoria.ajustes.pref.calidad != calidad {
+                    self.calidad = None;
+                }
+                fin
+            }
             Dialogo::Recuperar(v) => recuperar::cuerpo(ui, v, self.texturas.cuadros.id()),
             Dialogo::Atajos => {
                 ui.heading("Atajos de teclado");
@@ -1939,7 +1943,7 @@ impl App {
                 self.pegar_traidas(v);
             }
             Dialogo::Jpg(j) => {
-                self.calidad = j.calidad;
+                self.calidad = Some(j.calidad);
                 self.en_hilo(ctx, move || {
                     let Jpg { id, paso, doc, ruta, calidad, .. } = *j;
                     let r = archivo::guardar_con(&doc, &ruta, calidad);

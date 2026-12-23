@@ -12,7 +12,9 @@
 - **Mover, girar y escalar** con imán a bordes y centros.
 - **Ajustes y efectos** con vista previa: curvas, niveles, brillo, tono, ocho desenfoques, ruido, enfocar y pixelar.
 - **Historial** completo, varias imágenes en pestañas con vista previa, pegar y arrastrar desde otros programas.
-- **Tres temas:** claro, oscuro y muy oscuro.
+- **Tres temas:** claro, oscuro y muy oscuro, o el que tenga el sistema.
+- **Preferencias** (Ctrl+,): cuadrícula de píxeles, qué muestra el panel de color, con qué se empieza, formato y calidad
+  propuestos y cada cuánto se hacen las copias de recuperación.
 - **Recupera el trabajo** sin guardar si el programa o el equipo se apagan de golpe.
 
 ## Formatos
@@ -54,6 +56,10 @@ eventos. El portapapeles lo maneja la app (`app/src/traer.rs`), porque egui no e
 
 Los colores de cada tema están en `app/src/tema.rs` y las transiciones al pasar el mouse en `app/src/suave.rs`, que usa el
 sistema de estilos experimental de egui: al subir de versión de egui, es lo primero que hay que mirar.
+
+Las preferencias están en `app/src/configuracion.rs`: para agregar una hacen falta el campo, su línea en `lineas` y `leer`, y su
+fila en la sección que le toque. Cuando no hay ninguna imagen abierta queda una pestaña vacía que no se muestra
+(`App::sin_imagen`, en `app/src/inicio.rs`), así el resto del código siempre tiene una.
 
 Las copias de recuperación van a `~/.local/state/pintwea/` y los ajustes a `~/.config/pintwea/`.
 

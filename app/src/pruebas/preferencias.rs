@@ -184,7 +184,7 @@ fn arrancar(nombre: &str, ajustes: &str, ultima: Option<&str>) -> (Harness<'stat
     let mut t = Harness::builder().with_size(vec2(1280.0, 800.0)).wgpu().build_eframe(|cc| {
         let mut a = App::nueva(&cc.egui_ctx, vec![]);
         a.pestanas.clear();
-        a.activar_memoria(&cc.egui_ctx, Some(c), Plazos::default());
+        a.activar_memoria(&cc.egui_ctx, Some(c), None);
         a.empezar(&cc.egui_ctx, vec![]);
         a
     });
@@ -273,6 +273,72 @@ fn sin_ninguna_imagen() {
 }
 
 #[test]
+fn formato_y_calidad_propuestos() {
+    let tipo = |a: &Ajustes, capas| crate::elegir::TIPOS[a.tipo(capas)].extensiones[0];
+    let mut a = Ajustes::default();
+    assert_eq!((tipo(&a, false), tipo(&a, true)), ("png", "ora"));
+    (a.formato, a.formato_capas) = (Some("bmp".into()), Some("tif".into()));
+    assert_eq!((tipo(&a, false), tipo(&a, true)), ("bmp", "tif"));
+    a.pref.formato = Some("webp".into());
+    assert_eq!((tipo(&a, false), tipo(&a, true)), ("webp", "tif"), "con capas no se propone uno que las junte");
+
+    let mut t = abrir(300, 200);
+    abrir_en(&mut t, Seccion::Guardado);
+    elegir(&mut t, "Formato propuesto", "WebP sin pérdida (.webp)");
+    pulsar(&mut t, "Aceptar");
+    assert_eq!(tipo(&t.state().memoria.ajustes, false), "webp");
+    // La calidad con la que se abre el dialogo de JPG.
+    pref(&mut t).calidad = 71;
+    let calidad = |t: &mut Harness<App>, nombre: &str| {
+        let ruta = std::env::temp_dir().join(format!("pintwea-{nombre}-{}.jpg", std::process::id()));
+        t.state_mut().p().ruta = Some(ruta);
+        t.state_mut().p().calidad = None;
+        orden(t, Orden::Guardar);
+        for _ in 0..200 {
+            t.step();
+            if let Some(Dialogo::Jpg(j)) = &t.state().dialogo {
+                return j.calidad;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(3));
+        }
+        panic!("no pregunto la calidad");
+    };
+    assert_eq!(calidad(&mut t, "a"), 71);
+    tecla(&mut t, Modifiers::NONE, Key::Escape);
+}
+
+#[test]
+fn cada_cuanto_se_hacen_las_copias() {
+    use std::time::Duration;
+    let s = Duration::from_secs;
+    let de = |cada, dias| {
+        let p = Plazos::de(&Preferencias { copia_cada: cada, copia_dias: dias, ..Default::default() });
+        (p.quieto, p.minimo, p.tope, p.vejez)
+    };
+    let p = Plazos::default();
+    assert_eq!(de(30, 30), (p.quieto, p.minimo, p.tope, p.vejez), "de fabrica, como siempre");
+    assert_eq!(de(600, 7), (s(5), s(300), s(600), s(7 * 24 * 3600)));
+    // Desde la ventana, hasta el disco.
+    let (mut t, d) = arrancar("copias", "copia_cada=15\n", None);
+    abrir_en(&mut t, Seccion::Guardado);
+    elegir(&mut t, "Copias de recuperación", "Cada 10 minutos");
+    elegir(&mut t, "Conservarlas", "Una semana");
+    pulsar(&mut t, "Aceptar");
+    let ajustes = d.join("config/pintwea/ajustes");
+    for _ in 0..300 {
+        t.step();
+        let s = std::fs::read_to_string(&ajustes).unwrap();
+        if s.contains("copia_cada=600\n") && s.contains("copia_dias=7\n") {
+            t.state_mut().terminar_memoria();
+            drop(t);
+            return std::fs::remove_dir_all(d).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("no se guardo");
+}
+
+#[test]
 fn las_preferencias_se_guardan_y_lo_danado_se_ignora() {
     let otras = Preferencias {
         tema: Tema::Sistema,
@@ -282,6 +348,10 @@ fn las_preferencias_se_guardan_y_lo_danado_se_ignora() {
         inicio: Inicio::Nada,
         lienzo: [64, 4000],
         transparente: true,
+        formato: Some("webp".into()),
+        calidad: 71,
+        copia_cada: 300,
+        copia_dias: 7,
     };
     for pref in [Preferencias::default(), otras] {
         let a = Ajustes { pref, ..Default::default() };

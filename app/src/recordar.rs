@@ -2,6 +2,7 @@
 //! texto «clave=valor»: no hace falta ninguna dependencia y una linea rota solo se ignora.
 use crate::app::{App, Dialogo};
 use crate::configuracion::Preferencias;
+use crate::elegir::tipo_de;
 use crate::iconos::Glifo;
 use crate::iconos_menu::{Dibujo, icono, preparar};
 use crate::recuperar::crear_carpeta;
@@ -107,6 +108,16 @@ impl Ajustes {
             }
         }
         a
+    }
+
+    /// Posicion en `TIPOS` del formato que se propone para una imagen que todavia no tiene.
+    pub fn tipo(&self, con_capas: bool) -> usize {
+        let (mejor, normal) = if con_capas {
+            (&self.formato_capas, "ora")
+        } else {
+            (if self.pref.formato.is_some() { &self.pref.formato } else { &self.formato }, "png")
+        };
+        mejor.as_ref().and_then(|e| tipo_de(e)).or_else(|| tipo_de(normal)).unwrap_or(0)
     }
 
     pub fn leer(c: &Carpetas) -> Self {

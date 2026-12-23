@@ -6,6 +6,7 @@
 //! los hilos que dibujan. Aqui los bloques van tal cual, salvo los vacios, los lisos y las
 //! repeticiones. La cabecera lleva los datos para listarla, asi no pueden quedar desparejados.
 use crate::app::{App, Fin};
+use crate::configuracion::Preferencias;
 use crate::pestana::miniatura;
 use crate::recordar::{AJUSTES, Ajustes, Carpetas};
 use crate::suave;
@@ -40,6 +41,15 @@ pub struct Plazos {
     /// Tope de disco para todas las copias.
     pub maximo: u64,
     pub vejez: Duration,
+}
+
+impl Plazos {
+    /// Los que se eligieron: trabajando sin parar se pierde como mucho lo de `copia_cada`.
+    pub fn de(p: &Preferencias) -> Self {
+        let cada = Duration::from_secs(p.copia_cada.into());
+        let vejez = Duration::from_secs(p.copia_dias as u64 * 24 * 3600);
+        Self { quieto: cada.min(Duration::from_secs(5)), minimo: cada / 2, tope: cada, vejez, ..Self::default() }
+    }
 }
 
 impl Default for Plazos {
@@ -377,6 +387,7 @@ enum Pedido {
         cerrojo: Arc<File>,
     },
     Escribir(PathBuf, String),
+    Plazos(Plazos),
     /// Salida normal; `true` borra las copias de esta sesion.
     Terminar(bool),
 }
@@ -423,6 +434,10 @@ impl Trabajador {
         if let Some(tx) = &self.tx {
             _ = tx.send(p);
         }
+    }
+
+    pub fn cambiar_plazos(&self, p: Plazos) {
+        self.pedir(Pedido::Plazos(p));
     }
 
     pub fn escribir(&self, ruta: PathBuf, texto: String) {
@@ -536,6 +551,7 @@ impl Hilo {
                 self.textos.retain(|t| t.0 != ruta);
                 self.textos.push((ruta, texto, Instant::now()));
             }
+            Pedido::Plazos(p) => self.plazos = p,
             Pedido::Terminar(_) => unreachable!(),
         }
     }
@@ -626,7 +642,8 @@ pub struct Memoria {
 
 impl App {
     /// Empieza a recordar y a hacer copias en esas carpetas. Sin ellas no se toca el disco.
-    pub fn activar_memoria(&mut self, ctx: &egui::Context, carpetas: Option<Carpetas>, plazos: Plazos) {
+    /// Sin `plazos`, los de las preferencias.
+    pub fn activar_memoria(&mut self, ctx: &egui::Context, carpetas: Option<Carpetas>, plazos: Option<Plazos>) {
         let Some(c) = carpetas else { return };
         let (tx, rx) = channel();
         let (pantalla, envio) = (ctx.clone(), tx.clone());
@@ -637,6 +654,7 @@ impl App {
         let m = &mut self.memoria;
         m.ajustes = Ajustes::leer(&c);
         m.enviados = m.ajustes.clone();
+        let plazos = plazos.unwrap_or_else(|| Plazos::de(&m.ajustes.pref));
         m.noticias = Some((tx, rx));
         m.trabajador = Some(Trabajador::nuevo(c.estado.clone(), plazos, avisar));
         m.carpetas = Some(c);
@@ -749,6 +767,10 @@ impl App {
             && *a != m.enviados
             && let (Some(c), Some(t)) = (&m.carpetas, &m.trabajador)
         {
+            let copias = |a: &Ajustes| (a.pref.copia_cada, a.pref.copia_dias);
+            if copias(a) != copias(&m.enviados) {
+                t.cambiar_plazos(Plazos::de(&a.pref));
+            }
             m.enviados = a.clone();
             t.escribir(c.config.join(AJUSTES), a.texto());
         }

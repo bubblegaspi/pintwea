@@ -80,14 +80,13 @@ fn el_tema_se_recuerda() {
 #[test]
 fn al_abrir_se_pone_el_tema_guardado() {
     use crate::recordar::{AJUSTES, Carpetas};
-    use crate::recuperar::Plazos;
     let d = std::env::temp_dir().join(format!("pintwea-tema-{}", std::process::id()));
     let c = Carpetas::en(&d);
     std::fs::create_dir_all(&c.config).unwrap();
     std::fs::write(c.config.join(AJUSTES), "tema=claro\n").unwrap();
     let mut t = Harness::builder().with_size(vec2(1280.0, 800.0)).wgpu().build_eframe(|cc| {
         let mut a = App::nueva(&cc.egui_ctx, vec![]);
-        a.activar_memoria(&cc.egui_ctx, Some(c.clone()), Plazos::default());
+        a.activar_memoria(&cc.egui_ctx, Some(c.clone()), None);
         a
     });
     t.run_steps(3);
