@@ -665,6 +665,7 @@ impl App {
     }
 
     fn abrir_recuperada(&mut self, a: Abandonada, doc: Documento) {
+        self.avisar(format!("Recuperada: {}", a.nombre()));
         let c = a.cabecera.as_ref();
         let (nombre, ruta) = (a.nombre().to_string(), c.and_then(|c| c.ruta.clone()));
         // La imagen en blanco del arranque se reemplaza si no se toco.
