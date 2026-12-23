@@ -1123,7 +1123,9 @@ impl App {
             let c = p.doc.capa_mut();
             let l = ui.add_sized([62.0, 18.0], egui::Label::new("Opacidad"));
             let mut v = c.opacidad as f32 / 2.55;
-            let r = ui.add(Slider::new(&mut v, 0.0..=100.0).fixed_decimals(0).suffix(" %")).labelled_by(l.id);
+            // Con `fixed_decimals` redondearia la opacidad aunque nadie la toque.
+            let s = Slider::new(&mut v, 0.0..=100.0).custom_formatter(|v, _| format!("{v:.0}")).suffix(" %");
+            let r = ui.add(s).labelled_by(l.id);
             if r.changed() {
                 c.opacidad = (v * 2.55).round() as u8;
             }

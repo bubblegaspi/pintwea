@@ -87,6 +87,9 @@ fn abrir_un_archivo_de_paint_net() {
     t.run_steps(3);
     captura(&mut t, "pdn");
     assert_eq!(t.state_mut().p().doc.capas.len(), 2);
+    // Mostrar una opacidad que no es un porcentaje entero no la cambia.
+    assert_eq!(t.state_mut().p().doc.capas[1].opacidad, 161);
+    assert!(!t.state_mut().p().hist.modificado());
     assert!(!archivo::se_guarda(&ruta), "se ofrece otro formato en vez de fallar");
 }
 
