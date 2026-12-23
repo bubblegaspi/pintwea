@@ -220,6 +220,7 @@ pub struct App {
     pub memoria: Memoria,
     portapapeles: Option<arboard::Clipboard>,
     pub copiado: Option<(usize, usize, Vec<nucleo::Px>)>,
+    lista_fuentes: crate::texto::Lista,
 }
 
 impl App {
@@ -258,6 +259,7 @@ impl App {
             memoria: Default::default(),
             portapapeles: None,
             copiado: None,
+            lista_fuentes: Default::default(),
         };
         a.agregar("Sin título".into(), None, Documento::nuevo(1280, 720, Some([255; 4])));
         a.activar_memoria(ctx, Carpetas::del_usuario(), Plazos::default());
@@ -524,6 +526,7 @@ impl App {
     }
 
     fn pedir_cerrar(&mut self, id: u64) {
+        self.pestanas.iter_mut().filter(|p| p.id == id).for_each(Pestana::terminar_texto);
         if self.pestanas.iter().any(|p| p.id == id && p.hist.modificado()) {
             self.dialogo = Some(Dialogo::Cerrar(id));
         } else {
@@ -668,6 +671,9 @@ impl App {
     pub fn ejecutar(&mut self, ctx: &egui::Context, o: Orden) {
         let (w, h) = (self.p().doc.w, self.p().doc.h);
         let color = self.primario.px();
+        if self.orden_en_texto(ctx, o) {
+            return;
+        }
         match o {
             Orden::Nuevo => {
                 let copiado = self.copiado.as_ref().map(|c| [c.0, c.1]);
@@ -776,6 +782,10 @@ impl App {
         if self.dialogo.is_some() || self.capa_arrastrada.is_some() || ctx.text_edit_focused() {
             return;
         }
+        let escribiendo = self.p().texto.is_some();
+        if escribiendo {
+            self.teclas_texto(ctx);
+        }
         let mut ordenes = vec![];
         ctx.input_mut(|i| {
             for (o, m, k) in ATAJOS {
@@ -795,6 +805,10 @@ impl App {
         for o in ordenes {
             self.ejecutar(ctx, o);
         }
+        // Escribiendo en la imagen, las letras no cambian de herramienta.
+        if escribiendo {
+            return;
+        }
         let pulsada = |k| ctx.input(|i| i.modifiers.is_none() && i.key_pressed(k));
         use Herramienta::*;
         let rueda = |actual: Herramienta, v: &[Herramienta]| {
@@ -811,6 +825,7 @@ impl App {
             (Key::F, &[Bote]),
             (Key::G, &[Degradado]),
             (Key::K, &[Cuentagotas]),
+            (Key::T, &[Texto]),
             (Key::O, &[Linea, Rectangulo, Elipse]),
         ] {
             if pulsada(k) {
@@ -1031,6 +1046,7 @@ impl App {
                         ui.label(format!("{:.1}°", f.angulo.to_degrees().rem_euclid(360.0)));
                     }
                 }
+                Herramienta::Texto => crate::texto::opciones(ui, &mut self.lista_fuentes, op),
                 _ => {}
             }
             if h.es_seleccion() {
@@ -1701,6 +1717,7 @@ impl App {
                             ("Esc", "Cancelar o deseleccionar"),
                             ("Ctrl+Z / Ctrl+Y", "Deshacer / rehacer"),
                             ("Ctrl+C / X / V", "Copiar, cortar, pegar en capa nueva"),
+                            ("Ctrl+B / I / U", "Negrita, cursiva o subrayado al escribir"),
                             ("F11", "Pantalla completa"),
                             ("Ctrl+Mayús+N", "Capa nueva"),
                             ("Ctrl+M", "Fusionar hacia abajo"),
@@ -1768,7 +1785,8 @@ impl App {
 
 impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &egui::Context, entrada: &mut egui::RawInput) {
-        self.teclas_portapapeles(&mut entrada.events, ctx.text_edit_focused());
+        let escribiendo = ctx.text_edit_focused() || self.p().texto.is_some();
+        self.teclas_portapapeles(&mut entrada.events, escribiendo);
     }
 
     fn on_exit(&mut self) {
@@ -1779,7 +1797,8 @@ impl eframe::App for App {
 
     fn output_hook(&mut self, _: &egui::Context, salida: &mut egui::FullOutput) {
         for c in &salida.platform_output.commands {
-            if let egui::OutputCommand::CopyText(t) = c
+            if !cfg!(test)
+                && let egui::OutputCommand::CopyText(t) = c
                 && let Some(c) = self.clip()
             {
                 _ = c.set_text(t.clone());
@@ -1791,10 +1810,10 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         self.recibir();
         self.atender_memoria();
-        if ctx.input(|i| i.viewport().close_requested())
-            && !self.salir
-            && self.pestanas.iter().any(|p| p.hist.modificado())
-        {
+        if ctx.input(|i| i.viewport().close_requested()) && !self.salir && {
+            self.pestanas.iter_mut().for_each(Pestana::terminar_texto);
+            self.pestanas.iter().any(|p| p.hist.modificado())
+        } {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             // Un ajuste a medias se descarta antes de preguntar.
             self.olvidar_calculo();
@@ -1803,6 +1822,7 @@ impl eframe::App for App {
             }
             self.dialogo = Some(Dialogo::Salir);
         }
+        self.vigilar_texto(&ctx);
         self.teclado(&ctx);
         let soltados: Vec<_> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_owned()).collect());
         if !soltados.is_empty() {

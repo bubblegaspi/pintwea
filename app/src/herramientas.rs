@@ -22,12 +22,13 @@ pub enum Herramienta {
     Linea,
     Rectangulo,
     Elipse,
+    Texto,
 }
 
 use Herramienta::*;
 
 impl Herramienta {
-    pub const TODAS: [Herramienta; 16] = [
+    pub const TODAS: [Herramienta; 17] = [
         SelRect,
         Mover,
         Lazo,
@@ -41,6 +42,7 @@ impl Herramienta {
         Bote,
         Degradado,
         Cuentagotas,
+        Texto,
         Linea,
         Rectangulo,
         Elipse,
@@ -64,6 +66,7 @@ impl Herramienta {
             Linea => "Línea",
             Rectangulo => "Rectángulo",
             Elipse => "Elipse",
+            Texto => "Texto",
         }
     }
 
@@ -79,6 +82,7 @@ impl Herramienta {
             Bote => "F",
             Degradado => "G",
             Cuentagotas => "K",
+            Texto => "T",
             Linea | Rectangulo | Elipse => "O",
         }
     }
@@ -101,6 +105,7 @@ impl Herramienta {
             Cuentagotas => "Clic izquierdo o derecho para tomar el color primario o secundario.",
             Linea => "Arrastra para trazar una recta. Mayús fija el ángulo.",
             Rectangulo | Elipse => "Arrastra para dibujar. Mayús mantiene la proporción.",
+            Texto => "Clic y escribe. Para moverlo, arrastra el marco o Ctrl+arrastra. Esc termina.",
         }
     }
 
@@ -109,7 +114,7 @@ impl Herramienta {
     }
 
     pub fn usa_color(self) -> bool {
-        matches!(self, Pincel | Lapiz | Bote | Degradado | Linea | Rectangulo | Elipse)
+        matches!(self, Pincel | Lapiz | Bote | Degradado | Linea | Rectangulo | Elipse | Texto)
     }
 
     /// Herramientas con punta redonda de tamano ajustable.
@@ -128,14 +133,42 @@ pub enum Agarre {
 
 /// Lo que esta pasando mientras el boton sigue apretado.
 pub enum Accion {
-    Trazo { trazo: Trazo, lapiz: bool, nombre: &'static str },
-    Linea { trazo: Trazo, desde: [f32; 2] },
-    Forma { base: Capa, desde: [f32; 2], secundario: bool },
-    Degradado { base: Capa, desde: [f32; 2], secundario: bool },
-    Seleccion { puntos: Vec<[f32; 2]>, modo: Combinar },
-    Mover { agarre: Agarre, inicio: [f32; 2], original: Box<Flotante>, movido: bool, guias: Guias },
+    Trazo {
+        trazo: Trazo,
+        lapiz: bool,
+        nombre: &'static str,
+    },
+    Linea {
+        trazo: Trazo,
+        desde: [f32; 2],
+    },
+    Forma {
+        base: Capa,
+        desde: [f32; 2],
+        secundario: bool,
+    },
+    Degradado {
+        base: Capa,
+        desde: [f32; 2],
+        secundario: bool,
+    },
+    Seleccion {
+        puntos: Vec<[f32; 2]>,
+        modo: Combinar,
+    },
+    Mover {
+        agarre: Agarre,
+        inicio: [f32; 2],
+        original: Box<Flotante>,
+        movido: bool,
+        guias: Guias,
+    },
     Mano,
-    Gotero { secundario: bool },
+    Gotero {
+        secundario: bool,
+    },
+    /// Elegir o mover el texto que se esta escribiendo.
+    Texto,
 }
 
 /// Ultimo clic de la varita, para poder cambiar la tolerancia despues.
@@ -162,6 +195,7 @@ pub struct Opciones {
     pub con_relleno: bool,
     /// Ajustar a bordes y angulos al mover y transformar.
     pub iman: bool,
+    pub texto: nucleo::texto::Estilo,
 }
 
 impl Default for Opciones {
@@ -181,6 +215,7 @@ impl Default for Opciones {
             con_borde: true,
             con_relleno: false,
             iman: true,
+            texto: Default::default(),
         }
     }
 }

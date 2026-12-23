@@ -33,6 +33,8 @@ pub struct Pestana {
     caja: Option<(Arc<Mascara>, Option<Area>)>,
     /// Vista previa para la pestana y el paso del historial que muestra.
     miniatura: Option<(u64, TextureHandle)>,
+    /// El texto que se esta escribiendo.
+    pub texto: Option<Box<crate::texto::Edicion>>,
 }
 
 /// Lo que necesita saber una herramienta para trabajar.
@@ -72,10 +74,12 @@ impl Pestana {
             caja: None,
             miniatura: None,
             calidad: None,
+            texto: None,
         }
     }
 
     pub fn registrar(&mut self, nombre: &str) {
+        self.terminar_texto();
         self.hist.registrar(nombre, &self.doc);
     }
 
@@ -101,6 +105,8 @@ impl Pestana {
 
     /// Abandona el arrastre actual y vuelve al ultimo estado del historial.
     pub fn cancelar(&mut self) -> bool {
+        // Un texto a medias no se descarta: queda como esta.
+        self.terminar_texto();
         let Some(a) = self.accion.take() else { return false };
         if let Accion::Mover { original, .. } = a {
             self.flotante = Some(*original);
@@ -206,6 +212,7 @@ impl Pestana {
         if ent.activo {
             self.entrada(ui, &resp, ent, &mut sal);
         }
+        self.actualizar_texto(&ent.op.texto, ent.primario);
 
         let p = ui.painter_at(rect);
         p.rect_filled(rect, 0.0, ui.visuals().extreme_bg_color);
@@ -229,7 +236,9 @@ impl Pestana {
         for e in &eventos {
             match *e {
                 Event::PointerButton { pos, button, pressed: true, modifiers } if encima && self.accion.is_none() => {
-                    let mano = button == PointerButton::Middle || espacio || ent.herramienta == Herramienta::Mano;
+                    let mano = button == PointerButton::Middle
+                        || (espacio && self.texto.is_none())
+                        || ent.herramienta == Herramienta::Mano;
                     if mano {
                         self.accion = Some(Accion::Mano);
                     } else if matches!(button, PointerButton::Primary | PointerButton::Secondary) {
@@ -392,6 +401,11 @@ impl Pestana {
                 self.accion = Some(Accion::Mover { agarre, inicio: p, original, movido: false, guias: [None; 2] });
             }
             H::Mano => {}
+            H::Texto => {
+                if !sec {
+                    self.clic_texto(p, pos, mods, ent);
+                }
+            }
         }
     }
 
@@ -504,6 +518,7 @@ impl Pestana {
                 }
             }
             Accion::Mano => {}
+            Accion::Texto => self.arrastrar_texto(p),
         }
     }
 
@@ -636,6 +651,7 @@ impl Pestana {
         if let Some(Accion::Mover { guias, .. }) = &self.accion {
             self.guias(p, guias);
         }
+        self.adornos_texto(ui, p, resp, ent.activo);
 
         let Some(pos) = ui.input(|i| i.pointer.latest_pos()).filter(|_| resp.contains_pointer() && ent.activo) else {
             return;
@@ -643,7 +659,8 @@ impl Pestana {
         if let (Some(Accion::Mover { agarre: Agarre::Giro, .. }), Some(f)) = (&self.accion, &self.flotante) {
             etiqueta_angulo(p, pos, f.angulo);
         }
-        let mano = ent.herramienta == Herramienta::Mano || ui.input(|i| i.key_down(Key::Space));
+        let mano =
+            ent.herramienta == Herramienta::Mano || (self.texto.is_none() && ui.input(|i| i.key_down(Key::Space)));
         let icono = if matches!(self.accion, Some(Accion::Mano)) {
             CursorIcon::Grabbing
         } else if mano {
@@ -657,6 +674,8 @@ impl Pestana {
                 Agarre::Tirador(u, v) if u == v => CursorIcon::ResizeNwSe,
                 Agarre::Tirador(..) => CursorIcon::ResizeNeSw,
             }
+        } else if ent.herramienta == Herramienta::Texto {
+            self.cursor_texto(pos, ui.input(|i| i.modifiers))
         } else {
             CursorIcon::Crosshair
         };
