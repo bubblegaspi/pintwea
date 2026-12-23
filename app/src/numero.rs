@@ -50,13 +50,17 @@ fn rueda(ui: &mut Ui, id: Id) -> f64 {
 
 /// Cajita con «px».
 pub fn px<N: Numeric>(ui: &mut Ui, v: &mut N, rango: RangeInclusive<N>) -> Response {
+    caja(ui, v, rango, " px")
+}
+
+pub fn caja<N: Numeric>(ui: &mut Ui, v: &mut N, rango: RangeInclusive<N>, sufijo: &str) -> Response {
     let (antes, n) = (v.to_f64(), pasos(ui));
     if n != 0.0 {
         *v = N::from_f64((antes.round() + n).clamp(rango.start().to_f64(), rango.end().to_f64()));
     }
     // Siempre del mismo ancho: lo de al lado no baila al pasar de 99 a 100.
     let tam = vec2(66.0, ui.spacing().interact_size.y);
-    let mut r = ui.add(DragValue::new(v).range(rango).max_decimals(0).suffix(" px").min_size(tam));
+    let mut r = ui.add(DragValue::new(v).range(rango).max_decimals(0).suffix(sufijo).min_size(tam));
     if v.to_f64() != antes {
         r.mark_changed();
     }

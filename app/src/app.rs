@@ -1061,6 +1061,7 @@ impl App {
                 op(ui, "Ajustar a la ventana", Orden::ZoomAjustar);
                 ui.separator();
                 iconos_menu::casilla(ui, &mut self.op.iman, "Ajustar a los bordes");
+                iconos_menu::casilla(ui, &mut self.memoria.ajustes.pref.cuadricula, "Cuadrícula de píxeles");
                 op(ui, "Pantalla completa", Orden::PantallaCompleta);
             });
             self.menu_configuracion(ui);
@@ -2005,6 +2006,7 @@ impl eframe::App for App {
         Panel::top("pestanas").frame(marco).show(ui, |ui| ui.add_enabled_ui(libre, |ui| self.barra_pestanas(ui)));
 
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+            let pref = &self.memoria.ajustes.pref;
             let ent = Entorno {
                 herramienta: self.herramienta,
                 op: &self.op,
@@ -2012,6 +2014,7 @@ impl eframe::App for App {
                 secundario: self.secundario.px(),
                 texturas: &self.texturas,
                 activo: self.dialogo.is_none(),
+                cuadricula: pref.cuadricula.then_some(pref.cuadricula_desde as f32 / 100.0),
             };
             let p = &mut self.pestanas[self.actual];
             let paso = p.hist.id();

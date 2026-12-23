@@ -268,11 +268,8 @@ impl Vista {
         }
     }
 
-    /// Lineas entre pixeles cuando el zoom es grande.
+    /// Lineas entre pixeles.
     pub fn cuadricula(&self, ui: &egui::Ui, doc: &Documento) {
-        if self.zoom < 10.0 {
-            return;
-        }
         let p = ui.painter().with_clip_rect(self.rect);
         let (a, b) = (self.a_imagen(self.rect.min), self.a_imagen(self.rect.max));
         let trazo = egui::Stroke::new(1.0 / self.ppp, Color32::from_rgba_unmultiplied(128, 128, 128, 90));

@@ -3,41 +3,75 @@
 use crate::app::{App, Fin, Orden};
 use crate::iconos::Glifo;
 use crate::iconos_menu::{self, Dibujo, icono};
+use crate::numero;
 use crate::recordar::Ajustes;
 use crate::suave;
 use crate::tema::Tema;
-use eframe::egui::{self, Align, Button, ComboBox, Key, Layout, Modifiers, Popup, Sense, Ui, UiBuilder, vec2};
+use crate::vista::ZOOM_MAX;
+use eframe::egui::{
+    self, Align, Button, ComboBox, Key, Layout, Modifiers, Popup, Sense, Ui, UiBuilder, emath::Numeric, vec2,
+};
 
-#[derive(Clone, PartialEq, Debug, Default)]
+use std::ops::RangeInclusive;
+use std::str::FromStr;
+
+#[derive(Clone, PartialEq, Debug)]
 pub struct Preferencias {
     pub tema: Tema,
+    /// Lineas entre los pixeles, y desde que zoom (en %).
+    pub cuadricula: bool,
+    pub cuadricula_desde: u32,
 }
+
+impl Default for Preferencias {
+    fn default() -> Self {
+        Self { tema: Tema::default(), cuadricula: true, cuadricula_desde: 1000 }
+    }
+}
+
+/// Mas abajo las lineas taparian la imagen.
+const CUADRICULA: RangeInclusive<u32> = 300..=(ZOOM_MAX * 100.0) as u32;
 
 impl Preferencias {
     /// Para el archivo de ajustes.
     pub fn lineas(&self) -> Vec<(&'static str, String)> {
-        vec![("tema", self.tema.clave().into())]
+        vec![
+            ("tema", self.tema.clave().into()),
+            ("cuadricula", self.cuadricula.to_string()),
+            ("cuadricula_desde", self.cuadricula_desde.to_string()),
+        ]
     }
 
     /// Lo que no se entiende se queda como viene.
     pub fn leer(&mut self, k: &str, v: &str) {
-        if k == "tema" {
-            self.tema = Tema::de_clave(v);
+        match k {
+            "tema" => self.tema = Tema::de_clave(v),
+            "cuadricula" => poner(&mut self.cuadricula, v, |_| true),
+            "cuadricula_desde" => poner(&mut self.cuadricula_desde, v, |n| CUADRICULA.contains(n)),
+            _ => {}
         }
+    }
+}
+
+fn poner<T: FromStr>(a: &mut T, v: &str, sirve: impl Fn(&T) -> bool) {
+    if let Some(v) = v.parse().ok().filter(sirve) {
+        *a = v;
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Seccion {
     Apariencia,
+    Lienzo,
 }
 
 impl Seccion {
-    pub const TODAS: [Seccion; 1] = [Seccion::Apariencia];
+    pub const TODAS: [Seccion; 2] = [Seccion::Apariencia, Seccion::Lienzo];
 
     pub fn nombre(self) -> &'static str {
         match self {
             Seccion::Apariencia => "Apariencia",
+            Seccion::Lienzo => "Lienzo",
         }
     }
 }
@@ -45,7 +79,7 @@ impl Seccion {
 pub const ANCHO: f32 = 520.0;
 const ALTO: f32 = 190.0;
 const LISTA: f32 = 120.0;
-const ETIQUETA: f32 = 150.0;
+const ETIQUETA: f32 = 180.0;
 const CAMPO: f32 = 190.0;
 
 pub struct Ventana {
@@ -89,6 +123,7 @@ impl Ventana {
             ui.separator();
             ui.vertical(|ui| match self.seccion {
                 Seccion::Apariencia => apariencia(ui, &mut a.pref),
+                Seccion::Lienzo => lienzo(ui, &mut a.pref),
             });
         });
         ui.separator();
@@ -123,6 +158,13 @@ fn apariencia(ui: &mut Ui, p: &mut Preferencias) {
     lista(ui, "Tema", &mut p.tema, &Tema::OPCIONES.map(|t| (t, t.nombre())));
 }
 
+fn lienzo(ui: &mut Ui, p: &mut Preferencias) {
+    ui.checkbox(&mut p.cuadricula, "Cuadrícula de píxeles al acercarse mucho");
+    ui.add_enabled_ui(p.cuadricula, |ui| {
+        numero(ui, "Mostrarla desde un zoom de", &mut p.cuadricula_desde, CUADRICULA, " %");
+    });
+}
+
 fn fila<R>(ui: &mut Ui, etiqueta: &str, f: impl FnOnce(&mut Ui) -> R) -> R {
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(ETIQUETA, ui.spacing().interact_size.y), Sense::hover());
@@ -130,6 +172,10 @@ fn fila<R>(ui: &mut Ui, etiqueta: &str, f: impl FnOnce(&mut Ui) -> R) -> R {
         f(ui)
     })
     .inner
+}
+
+fn numero<N: Numeric>(ui: &mut Ui, etiqueta: &str, v: &mut N, rango: RangeInclusive<N>, sufijo: &str) {
+    fila(ui, etiqueta, |ui| numero::caja(ui, v, rango, sufijo).accessible_name(etiqueta));
 }
 
 fn lista<T: PartialEq + Clone>(ui: &mut Ui, etiqueta: &str, v: &mut T, opciones: &[(T, &str)]) {

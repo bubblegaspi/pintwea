@@ -102,8 +102,36 @@ fn el_tema_sigue_al_sistema() {
 }
 
 #[test]
+fn cuadricula_segun_el_zoom_y_desde_el_menu() {
+    let mut t = abrir(300, 200);
+    // Hay lineas si en el centro no es todo del blanco de la imagen.
+    let lineas = |t: &mut Harness<App>, zoom: f32| {
+        t.state_mut().p().vista.poner_zoom(zoom, None);
+        t.run_steps(3);
+        let c = pos(t, 150.0, 100.0);
+        let img = t.render().unwrap();
+        (0..80).any(|d| img.get_pixel(c.x as u32 + d, c.y as u32 + 3).0[0] < 250)
+    };
+    assert!(!lineas(&mut t, 8.0) && lineas(&mut t, 12.0) && lineas(&mut t, 32.0));
+    abrir_en(&mut t, Seccion::Lienzo);
+    t.get_by_role_and_label(Role::SpinButton, "Mostrarla desde un zoom de").click();
+    t.run_steps(2);
+    tecla(&mut t, Modifiers::COMMAND, Key::A);
+    t.event(Event::Text("600".into()));
+    t.run_steps(2);
+    pulsar(&mut t, "Aceptar");
+    assert_eq!(pref(&mut t).cuadricula_desde, 600);
+    assert!(!lineas(&mut t, 5.0) && lineas(&mut t, 8.0));
+    captura(&mut t, "cuadricula");
+    pulsar(&mut t, "Ver");
+    t.get_by_label("Cuadrícula de píxeles").click();
+    t.run_steps(3);
+    assert!(!pref(&mut t).cuadricula && !lineas(&mut t, 32.0));
+}
+
+#[test]
 fn las_preferencias_se_guardan_y_lo_danado_se_ignora() {
-    let otras = Preferencias { tema: Tema::Sistema };
+    let otras = Preferencias { tema: Tema::Sistema, cuadricula: false, cuadricula_desde: 2400 };
     for pref in [Preferencias::default(), otras] {
         let a = Ajustes { pref, ..Default::default() };
         assert_eq!(Ajustes::de_texto(&a.texto()), a);

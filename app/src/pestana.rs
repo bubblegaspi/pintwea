@@ -50,6 +50,8 @@ pub struct Entorno<'a> {
     pub texturas: &'a Texturas,
     /// Sin dialogos abiertos.
     pub activo: bool,
+    /// Desde que zoom se dibuja, si se quiere.
+    pub cuadricula: Option<f32>,
 }
 
 /// Pedidos de la imagen a la aplicacion.
@@ -230,7 +232,9 @@ impl Pestana {
         let p = ui.painter_at(rect);
         p.rect_filled(rect, 0.0, ui.visuals().extreme_bg_color);
         self.vista.dibujar(ui, &self.doc, ent.texturas);
-        self.vista.cuadricula(ui, &self.doc);
+        if ent.cuadricula.is_some_and(|z| self.vista.zoom >= z) {
+            self.vista.cuadricula(ui, &self.doc);
+        }
         self.adornos(ui, &p, &resp, ent);
         sal
     }

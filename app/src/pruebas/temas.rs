@@ -70,7 +70,7 @@ fn el_tema_se_recuerda() {
     use crate::configuracion::Preferencias;
     use crate::recordar::Ajustes;
     for tema in Tema::OPCIONES {
-        let a = Ajustes { pref: Preferencias { tema }, ..Default::default() };
+        let a = Ajustes { pref: Preferencias { tema, ..Default::default() }, ..Default::default() };
         assert_eq!(Ajustes::de_texto(&a.texto()), a);
     }
     assert_eq!(Ajustes::de_texto("tema=rosa\n").pref.tema, Tema::Oscuro);
