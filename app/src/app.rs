@@ -1,6 +1,7 @@
 //! Ventana: menus, barra de opciones, paneles, dialogos y archivos.
 use crate::ajustes;
 use crate::color::{self, Tono};
+use crate::configuracion;
 use crate::elegir;
 use crate::graficas;
 use crate::herramientas::{Herramienta, Opciones};
@@ -117,6 +118,7 @@ pub enum Dialogo {
         fallos: Vec<Fallo>,
     },
     Atajos,
+    Preferencias(Box<configuracion::Ventana>),
     /// Copias de una sesion que se cerro sin guardar.
     Recuperar(Vec<Abandonada>),
 }
@@ -164,13 +166,14 @@ pub enum Orden {
     ZoomAjustar,
     PantallaCompleta,
     Atajos,
+    Preferencias,
 }
 
 const C: Modifiers = Modifiers::COMMAND;
 const CS: Modifiers = Modifiers::COMMAND.plus(Modifiers::SHIFT);
 
 /// Los que llevan Mayus van antes: el que es igual pero sin Mayus tambien aceptaria la tecla.
-const ATAJOS: [(Orden, Modifiers, Key); 36] = [
+const ATAJOS: [(Orden, Modifiers, Key); 37] = [
     (Orden::GuardarComo, CS, Key::S),
     (Orden::Ajustar(ajustes::CURVAS), CS, Key::M),
     (Orden::Ajustar(ajustes::NIVELES), C, Key::L),
@@ -206,6 +209,7 @@ const ATAJOS: [(Orden, Modifiers, Key); 36] = [
     (Orden::Borrar, Modifiers::NONE, Key::Delete),
     (Orden::Rellenar, Modifiers::NONE, Key::Backspace),
     (Orden::Atajos, Modifiers::NONE, Key::F1),
+    (Orden::Preferencias, C, Key::Comma),
     (Orden::PantallaCompleta, Modifiers::NONE, Key::F11),
 ];
 
@@ -253,6 +257,7 @@ pub struct App {
     cerrar_al_guardar: Option<u64>,
     pub salir: bool,
     pub memoria: Memoria,
+    pub tema: crate::tema::Puesto,
     portapapeles: Option<arboard::Clipboard>,
     pub copiado: Option<(usize, usize, Vec<nucleo::Px>)>,
     lista_fuentes: crate::texto::Lista,
@@ -295,6 +300,7 @@ impl App {
             cerrar_al_guardar: None,
             salir: false,
             memoria: Default::default(),
+            tema: Default::default(),
             portapapeles: None,
             copiado: None,
             lista_fuentes: Default::default(),
@@ -834,6 +840,10 @@ impl App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!llena));
             }
             Orden::Atajos => self.dialogo = Some(Dialogo::Atajos),
+            Orden::Preferencias => {
+                let v = configuracion::Ventana::abrir(&self.memoria.ajustes);
+                self.dialogo = Some(Dialogo::Preferencias(v.into()));
+            }
         }
     }
 
@@ -1540,6 +1550,7 @@ impl App {
                 Dialogo::Jpg(_) => crate::jpg::CAJA.x,
                 Dialogo::Error { .. } | Dialogo::Agrandar { .. } => 370.0,
                 Dialogo::Recuperar(_) => 460.0,
+                Dialogo::Preferencias(_) => configuracion::ANCHO,
                 _ => 320.0,
             });
             ui.spacing_mut().item_spacing.y = 8.0;
@@ -1579,8 +1590,10 @@ impl App {
             Fin::Seguir => self.dialogo = Some(d),
             Fin::Cancelar => {
                 self.olvidar_calculo();
-                if let Dialogo::Ajuste { base, .. } = d {
-                    self.p().doc.capa_mut().bloques = base.bloques;
+                match d {
+                    Dialogo::Ajuste { base, .. } => self.p().doc.capa_mut().bloques = base.bloques,
+                    Dialogo::Preferencias(v) => v.volver(&mut self.memoria.ajustes),
+                    _ => {}
                 }
             }
             Fin::Aceptar => self.aceptar(ctx, d),
@@ -1798,6 +1811,7 @@ impl App {
                 let b = suave::principal("Entendido");
                 if ui.add(b).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) { Fin::Cancelar } else { Fin::Seguir }
             }
+            Dialogo::Preferencias(v) => v.cuerpo(ui, &mut self.memoria.ajustes),
             Dialogo::Recuperar(v) => recuperar::cuerpo(ui, v, self.texturas.cuadros.id()),
             Dialogo::Atajos => {
                 ui.heading("Atajos de teclado");
@@ -1827,6 +1841,7 @@ impl App {
                             ("Ctrl+C / X / V", "Copiar, cortar, pegar en capa nueva"),
                             ("Ctrl+B / I / U", "Negrita, cursiva o subrayado al escribir"),
                             ("F11", "Pantalla completa"),
+                            ("Ctrl+,", "Preferencias"),
                             ("Ctrl+Mayús+N", "Capa nueva"),
                             ("Ctrl+M", "Fusionar hacia abajo"),
                             ("Ctrl+Mayús+M", "Curvas"),
@@ -1887,7 +1902,7 @@ impl App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             Dialogo::Recuperar(v) => self.recuperar_marcadas(ctx, v),
-            Dialogo::Error { .. } | Dialogo::Atajos => {}
+            Dialogo::Error { .. } | Dialogo::Atajos | Dialogo::Preferencias(_) => {}
         }
     }
 }
@@ -1922,6 +1937,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         self.recibir();
         self.atender_memoria();
+        self.vigilar_tema(&ctx, false);
         if ctx.input(|i| i.viewport().close_requested()) && !self.salir && {
             self.pestanas.iter_mut().for_each(Pestana::terminar_texto);
             self.pestanas.iter_mut().for_each(Pestana::fijar_figura);

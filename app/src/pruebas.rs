@@ -14,6 +14,7 @@ mod formatos;
 mod iconos;
 mod juntas;
 mod numeros;
+mod preferencias;
 mod recuperar;
 mod temas;
 mod texto;

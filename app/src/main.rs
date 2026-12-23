@@ -4,6 +4,7 @@ mod ajustes;
 mod app;
 mod clonar;
 mod color;
+mod configuracion;
 mod elegir;
 mod graficas;
 mod herramientas;

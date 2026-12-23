@@ -24,6 +24,7 @@ pub enum Dibujo {
     AjustarVentana,
     PantallaCompleta,
     Atajos,
+    Preferencias,
     Tema,
     Reciente,
     Vaciar,
@@ -109,6 +110,7 @@ pub fn de_orden(o: Orden) -> Glifo {
         Orden::ZoomAjustar => Menu(D::AjustarVentana),
         Orden::PantallaCompleta => Menu(D::PantallaCompleta),
         Orden::Atajos => Menu(D::Atajos),
+        Orden::Preferencias => Menu(D::Preferencias),
     }
 }
 
@@ -213,6 +215,12 @@ pub fn dibujar(p: &Painter, r: Rect, d: Dibujo, c: Color32) {
                 p.rect_filled(Rect::from_center_size(q(x + 0.2, 8.2), vec2(1.7, 1.7) * k), 0.0, c);
             }
             linea(&[(6.0, 12.0), (14.0, 12.0)]);
+        }
+        Dibujo::Preferencias => {
+            for (y, x) in [(5.0, 13.0), (10.0, 6.5), (15.0, 11.5)] {
+                linea(&[(2.5, y), (17.5, y)]);
+                p.circle_filled(q(x, y), 2.4 * k, c);
+            }
         }
         Dibujo::Tema => {
             // Luna: el borde de un circulo y el mordisco de otro.

@@ -29,7 +29,7 @@ fn elegir_tema_y_que_todo_se_lea() {
     orden(&mut t, Orden::CapaNueva);
     for tema in Tema::TODOS {
         elegir(&mut t, tema);
-        assert_eq!(t.state().memoria.ajustes.tema, tema);
+        assert_eq!(t.state().memoria.ajustes.pref.tema, tema);
         let v = t.ctx.global_style().visuals.clone();
         assert_eq!(v.dark_mode, tema != Tema::Claro);
         let w = &v.widgets;
@@ -67,13 +67,14 @@ fn elegir_tema_y_que_todo_se_lea() {
 
 #[test]
 fn el_tema_se_recuerda() {
+    use crate::configuracion::Preferencias;
     use crate::recordar::Ajustes;
-    for tema in Tema::TODOS {
-        let a = Ajustes { tema, ..Default::default() };
+    for tema in Tema::OPCIONES {
+        let a = Ajustes { pref: Preferencias { tema }, ..Default::default() };
         assert_eq!(Ajustes::de_texto(&a.texto()), a);
     }
-    assert_eq!(Ajustes::de_texto("tema=rosa\n").tema, Tema::Oscuro);
-    assert_eq!(Ajustes::de_texto("color_mas=true\n").tema, Tema::Oscuro, "los ajustes de antes no lo traen");
+    assert_eq!(Ajustes::de_texto("tema=rosa\n").pref.tema, Tema::Oscuro);
+    assert_eq!(Ajustes::de_texto("color_mas=true\n").pref.tema, Tema::Oscuro, "los ajustes de antes no lo traen");
 }
 
 #[test]

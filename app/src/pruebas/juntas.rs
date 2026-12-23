@@ -98,7 +98,7 @@ fn iconos_de_los_menus_en_cada_tema() {
     use crate::tema::Tema;
     for tema in Tema::TODOS {
         let mut t = abrir(300, 200);
-        t.state_mut().memoria.ajustes.tema = tema;
+        t.state_mut().memoria.ajustes.pref.tema = tema;
         tema.aplicar(&t.ctx);
         for (menu, opcion) in [("Efectos", "Pixelar…"), ("Ajustes", "Sepia"), ("Configuración", "Tema")] {
             t.get_by_role_and_label(eframe::egui::Role::Button, menu).click();

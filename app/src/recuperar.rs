@@ -629,21 +629,20 @@ impl App {
     pub fn activar_memoria(&mut self, ctx: &egui::Context, carpetas: Option<Carpetas>, plazos: Plazos) {
         let Some(c) = carpetas else { return };
         let (tx, rx) = channel();
-        let pantalla = ctx.clone();
-        let (ctx, envio) = (ctx.clone(), tx.clone());
+        let (pantalla, envio) = (ctx.clone(), tx.clone());
         let avisar = move |n| {
             _ = envio.send(n);
-            ctx.request_repaint();
+            pantalla.request_repaint();
         };
         let m = &mut self.memoria;
         m.ajustes = Ajustes::leer(&c);
-        m.ajustes.tema.aplicar(&pantalla);
         m.enviados = m.ajustes.clone();
         m.noticias = Some((tx, rx));
         m.trabajador = Some(Trabajador::nuevo(c.estado.clone(), plazos, avisar));
         m.carpetas = Some(c);
         self.color.mas = self.memoria.ajustes.color_mas;
         self.cargar_recientes();
+        self.vigilar_tema(ctx, true);
     }
 
     /// Al principio de cada cuadro: lo que llega del hilo.
