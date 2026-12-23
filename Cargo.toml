@@ -12,3 +12,10 @@ rust-version = "1.96"
 # compilacion incremental, los cambios recompilan en segundos.
 [profile.release]
 incremental = true
+
+[workspace.lints.clippy]
+large_enum_variant = "allow"
+needless_range_loop = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"
+unit_arg = "allow"

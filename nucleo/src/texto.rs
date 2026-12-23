@@ -165,8 +165,8 @@ pub fn saltar(texto: &str, pos: usize, adelante: bool, palabra: bool) -> usize {
 
 /// La palabra (o el hueco) que hay en `pos`.
 pub fn palabra_en(texto: &str, pos: usize) -> (usize, usize) {
-    let t = texto.split_word_bound_indices().map(|(i, s)| (i, i + s.len()));
-    t.filter(|t| t.0 <= pos).last().unwrap_or((0, 0))
+    let mut t = texto.split_word_bound_indices().map(|(i, s)| (i, i + s.len()));
+    t.rfind(|t| t.0 <= pos).unwrap_or((0, 0))
 }
 
 /// Fuentes instaladas y letras ya dibujadas.

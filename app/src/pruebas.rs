@@ -932,7 +932,7 @@ fn iman_al_mover_girar_y_estirar() {
         t.state_mut().p().vista.centro = [200.0, 150.0];
         t.run_steps(2);
         // A 5 puntos de pantalla se pega; a 12 queda donde se deja.
-        let (cerca, lejos) = ((5.0 / zoom as f32).round(), (12.0 / zoom as f32).round());
+        let (cerca, lejos) = ((5.0 / zoom).round(), (12.0 / zoom).round());
         arrastrar(&mut t, &[centro, a(cerca, 40.0)]);
         assert_eq!(flotante(&mut t).limites()[0][0], 0.0, "zoom {zoom}");
         deshacer(&mut t);

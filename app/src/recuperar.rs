@@ -323,7 +323,7 @@ pub fn buscar(base: &Path, plazos: &Plazos) -> Vec<Abandonada> {
         }
         let Some(cerrojo) = tomar(&sesion).map(Arc::new) else { continue };
         for a in archivos(&sesion) {
-            if extension(&a) == "tmp" || edad(&a).is_some_and(|e| e > plazos.vejez) && extension(&a) != "" {
+            if extension(&a) == "tmp" || edad(&a).is_some_and(|e| e > plazos.vejez) && !extension(&a).is_empty() {
                 _ = fs::remove_file(&a);
                 continue;
             }

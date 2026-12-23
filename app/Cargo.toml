@@ -26,3 +26,6 @@ wayland-client = "0.31"
 
 [dev-dependencies]
 egui_kittest = { version = "0.38", features = ["wgpu", "eframe"] }
+
+[lints]
+workspace = true

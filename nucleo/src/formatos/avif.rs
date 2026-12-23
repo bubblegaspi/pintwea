@@ -110,7 +110,7 @@ impl Plano<'_> {
                 return (v, v, 0.0);
             }
             let c = v / 2;
-            if v % 2 == 0 { (c.saturating_sub(1), c, 0.75) } else { (c, c + 1, 0.25) }
+            if v.is_multiple_of(2) { (c.saturating_sub(1), c, 0.75) } else { (c, c + 1, 0.25) }
         };
         let ((x0, x1, fx), (y0, y1, fy)) = (eje(x, sx), eje(y, sy));
         let fila = |y| self.en(x0, y) * (1.0 - fx) + self.en(x1, y) * fx;
