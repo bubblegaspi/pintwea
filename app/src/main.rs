@@ -8,6 +8,7 @@ mod elegir;
 mod graficas;
 mod herramientas;
 mod iconos;
+mod iconos_menu;
 mod jpg;
 mod nueva;
 mod numero;

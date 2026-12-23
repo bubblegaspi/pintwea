@@ -1,6 +1,8 @@
 //! Lo que se recuerda entre sesiones: ventana, paneles e imagenes recientes. Son dos archivos de
 //! texto «clave=valor»: no hace falta ninguna dependencia y una linea rota solo se ignora.
 use crate::app::{App, Dialogo};
+use crate::iconos::Glifo;
+use crate::iconos_menu::{Dibujo, icono, preparar};
 use crate::recuperar::crear_carpeta;
 use crate::traer::Fallo;
 use eframe::egui::{self, RichText, Ui};
@@ -182,8 +184,9 @@ impl App {
 
     pub fn menu_recientes(&mut self, ui: &mut Ui) {
         let (mut abrir, mut vaciar) = (None, false);
-        ui.menu_button("Abrir reciente", |ui| {
-            ui.set_min_width(230.0);
+        let reloj = icono(Glifo::Menu(Dibujo::Reciente));
+        ui.menu_button((reloj, "Abrir reciente"), |ui| {
+            preparar(ui, 230.0);
             if self.memoria.recientes.is_empty() {
                 ui.label(RichText::new("Todavía no hay ninguna").weak());
                 return;
@@ -196,7 +199,7 @@ impl App {
                 }
             }
             ui.separator();
-            vaciar = ui.button("Vaciar lista").clicked();
+            vaciar = ui.button((icono(Glifo::Menu(Dibujo::Vaciar)), "Vaciar lista")).clicked();
         });
         if vaciar {
             self.memoria.recientes.clear();

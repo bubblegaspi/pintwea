@@ -11,6 +11,7 @@ const NEGRO: [u8; 4] = [0, 0, 0, 255];
 mod clonar;
 mod curvas;
 mod formatos;
+mod iconos;
 mod juntas;
 mod numeros;
 mod recuperar;
