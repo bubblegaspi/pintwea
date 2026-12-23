@@ -1,6 +1,7 @@
 //! Controles de cada ajuste y efecto, y sus valores iniciales.
 use eframe::egui::{self, Color32, Rect, Sense, Slider, Stroke, StrokeKind, Ui, pos2, vec2};
 use nucleo::filtros::{Ajuste, Borde, Direccion};
+use nucleo::tonos::{Curvas, Niveles};
 
 const DIRECCIONES: [(Direccion, &str); 3] =
     [(Direccion::Fuera, "Hacia fuera"), (Direccion::Dentro, "Hacia dentro"), (Direccion::Ambas, "Ambas")];
@@ -27,7 +28,12 @@ pub const RUIDOS: [Ajuste; 2] = [
     Ajuste::ReducirRuido { radio: 6.0, fuerza: 50.0 },
 ];
 
-const OTROS: [Ajuste; 4] = [
+pub const CURVAS: Ajuste = Ajuste::Curvas(Curvas::NUEVAS);
+pub const NIVELES: Ajuste = Ajuste::Niveles(Niveles::NUEVOS);
+
+const OTROS: [Ajuste; 6] = [
+    CURVAS,
+    NIVELES,
     Ajuste::Enfocar { radio: 3.0, cantidad: 80.0 },
     Ajuste::Pixelar { lado: 10 },
     Ajuste::BrilloContraste { brillo: 0.0, contraste: 0.0 },
@@ -125,7 +131,12 @@ pub fn controles(ui: &mut Ui, a: &mut Ajuste) {
 
 /// Boton para volver a los valores iniciales.
 pub fn restablecer(ui: &mut Ui, a: &mut Ajuste) {
-    if let Some(i) = inicial(a)
+    let mut i = inicial(a);
+    // Restablecer las curvas no cambia de mapa.
+    if let (Ajuste::Curvas(a), Some(Ajuste::Curvas(i))) = (&*a, &mut i) {
+        i.mapa = a.mapa;
+    }
+    if let Some(i) = i
         && ui.add_enabled(i != *a, egui::Button::new("Restablecer")).clicked()
     {
         *a = i;
