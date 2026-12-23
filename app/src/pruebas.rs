@@ -550,3 +550,39 @@ fn paneles_con_tamano_ajustable() {
     assert!((ahora - antes + 120.0).abs() < 3.0, "columna de {antes} a {ahora}");
     captura(&mut t, "paneles");
 }
+
+#[test]
+fn arrastrar_capas_para_ordenarlas() {
+    let mut t = abrir(300, 200);
+    for _ in 0..3 {
+        orden(&mut t, Orden::CapaNueva);
+    }
+    let nombres = |t: &mut Harness<App>| {
+        t.state_mut().p().doc.capas.iter().map(|c| c.nombre.clone()).collect::<Vec<_>>().join(",")
+    };
+    assert_eq!(nombres(&mut t), "Fondo,Capa 2,Capa 3,Capa 4");
+    let arrastra = |t: &mut Harness<App>, de: &str, a: &str, dy: f32, foto: bool| {
+        let (a0, a1) = (t.get_by_label(de).rect().center(), t.get_by_label(a).rect().center() + vec2(0.0, dy));
+        t.event(Event::PointerMoved(a0));
+        t.run_steps(2);
+        boton(t, a0, PointerButton::Primary, true, Modifiers::NONE);
+        for k in 1..=6 {
+            t.event(Event::PointerMoved(a0 + (a1 - a0) * (k as f32 / 6.0)));
+            t.step();
+        }
+        if foto {
+            captura(t, "arrastrar-capa");
+        }
+        boton(t, a1, PointerButton::Primary, false, Modifiers::NONE);
+        t.run_steps(3);
+    };
+    // De arriba al fondo de todo y de vuelta.
+    arrastra(&mut t, "Capa 4", "Capa 2", 8.0, true);
+    assert_eq!(nombres(&mut t), "Fondo,Capa 4,Capa 2,Capa 3");
+    arrastra(&mut t, "Capa 4", "Capa 3", -8.0, false);
+    assert_eq!(nombres(&mut t), "Fondo,Capa 2,Capa 3,Capa 4");
+    arrastra(&mut t, "Capa 3", "Capa 3", 4.0, false);
+    assert_eq!(nombres(&mut t), "Fondo,Capa 2,Capa 3,Capa 4", "soltar en su sitio no cambia nada");
+    tecla(&mut t, Modifiers::COMMAND, Key::Z);
+    assert_eq!(nombres(&mut t), "Fondo,Capa 4,Capa 2,Capa 3", "se puede deshacer");
+}

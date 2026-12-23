@@ -134,6 +134,7 @@ pub struct App {
     miniaturas: Vec<(Capa, TextureHandle)>,
     pub dialogo: Option<Dialogo>,
     renombrando: Option<(usize, String)>,
+    capa_arrastrada: Option<usize>,
     aviso: Option<(String, Instant)>,
     tx: Sender<Mensaje>,
     rx: Receiver<Mensaje>,
@@ -161,6 +162,7 @@ impl App {
             miniaturas: vec![],
             dialogo: None,
             renombrando: None,
+            capa_arrastrada: None,
             aviso: None,
             tx,
             rx,
@@ -487,7 +489,7 @@ impl App {
     }
 
     fn teclado(&mut self, ctx: &egui::Context) {
-        if self.dialogo.is_some() || ctx.text_edit_focused() {
+        if self.dialogo.is_some() || self.capa_arrastrada.is_some() || ctx.text_edit_focused() {
             return;
         }
         let mut ordenes = vec![];
@@ -911,10 +913,13 @@ impl App {
 
         let mut elegir = None;
         let mut nombre_nuevo = None;
+        let mut reordenar = None;
         egui::ScrollArea::vertical().id_salt("capas").auto_shrink([false, false]).show(ui, |ui| {
+            let mut filas = vec![];
             for k in (0..p.doc.capas.len()).rev() {
                 let ancho = ui.available_width();
-                let (r, resp) = ui.allocate_exact_size(vec2(ancho, 38.0), Sense::click());
+                let (r, resp) = ui.allocate_exact_size(vec2(ancho, 38.0), Sense::click_and_drag());
+                filas.push(r);
                 let nombre = p.doc.capas[k].nombre.clone();
                 resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, k == activa, &nombre));
                 let fondo = if k == activa {
@@ -966,13 +971,60 @@ impl App {
                         ui.painter().with_clip_rect(zona.intersect(ui.clip_rect())).galley(pos, g, c);
                     }
                 }
+                if resp.drag_started_by(egui::PointerButton::Primary) {
+                    self.capa_arrastrada = Some(k);
+                }
+                if self.capa_arrastrada == Some(k) {
+                    ui.painter().rect_filled(r, 5.0, ui.visuals().panel_fill.gamma_multiply(0.6));
+                }
                 if resp.double_clicked() {
                     self.renombrando = Some((k, p.doc.capas[k].nombre.clone()));
                 } else if resp.clicked() {
                     elegir = Some(k);
                 }
             }
+            if let (Some(de), Some(m)) = (self.capa_arrastrada, ui.input(|i| i.pointer.latest_pos())) {
+                // Hueco donde caeria: cuantas filas quedan por encima del mouse.
+                let hueco = filas.iter().filter(|r| r.center().y < m.y).count();
+                let n = filas.len();
+                let fila = n - 1 - de;
+                let destino = n - 1 - if hueco > fila { hueco - 1 } else { hueco };
+                let encima =
+                    ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, ui.scope_id().with("fantasma")));
+                let r = Rect::from_center_size(egui::pos2(filas[0].center().x, m.y), filas[0].size());
+                encima.rect(r, 4.0, Color32::from_black_alpha(170), Stroke::new(1.0, ACENTO), egui::StrokeKind::Inside);
+                if let Some((_, t)) = self.miniaturas.get(de) {
+                    let s = t.resolution_vec2();
+                    let q = Rect::from_center_size(r.left_center() + vec2(54.0, 0.0), s * (42.0 / s.x).min(30.0 / s.y));
+                    let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+                    encima.image(t.id(), q, uv, Color32::WHITE);
+                }
+                let (lugar, fuente) = (r.left_center() + vec2(82.0, 0.0), egui::FontId::proportional(13.5));
+                encima.text(lugar, egui::Align2::LEFT_CENTER, &p.doc.capas[de].nombre, fuente, Color32::WHITE);
+                if destino != de {
+                    let y = if hueco < n { filas[hueco].top() } else { filas[n - 1].bottom() } - 2.5;
+                    let y = y.max(ui.clip_rect().top() + 1.0);
+                    encima.hline(filas[0].x_range(), y, Stroke::new(3.0, ACENTO));
+                }
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                // Cerca del borde la lista avanza sola.
+                let z = ui.clip_rect();
+                let empuje = (z.top() + 12.0 - m.y).max(0.0) - (m.y - z.bottom() + 12.0).max(0.0);
+                if empuje != 0.0 {
+                    ui.scroll_with_delta(vec2(0.0, empuje.clamp(-8.0, 8.0)));
+                    ui.ctx().request_repaint();
+                }
+                if ui.input(|i| i.key_pressed(Key::Escape)) {
+                    self.capa_arrastrada = None;
+                } else if !ui.input(|i| i.pointer.primary_down()) {
+                    self.capa_arrastrada = None;
+                    reordenar = Some((de, destino));
+                }
+            }
         });
+        if let Some((de, a)) = reordenar.filter(|(de, a)| de != a) {
+            p.editar("Mover capa", |d| d.mover_capa(de, a));
+        }
         if let Some((k, texto, escape)) = nombre_nuevo {
             self.renombrando = None;
             let texto = texto.trim();

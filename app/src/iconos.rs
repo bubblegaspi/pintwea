@@ -201,7 +201,7 @@ pub fn de_paso(nombre: &str) -> Option<Glifo> {
         "Capa nueva" => Capa(Marca::Mas),
         "Eliminar capa" => Capa(Marca::Menos),
         "Duplicar capa" => Capa(Marca::Doble),
-        "Subir capa" => Capa(Marca::Arriba),
+        "Subir capa" | "Mover capa" => Capa(Marca::Arriba),
         "Bajar capa" => Capa(Marca::Abajo),
         "Fusionar hacia abajo" | "Aplanar" => Capa(Marca::Fusion),
         "Mostrar capa" => Ojo(true),
