@@ -817,6 +817,11 @@ impl App {
 
     fn panel_color(&mut self, ui: &mut Ui) {
         titulo(ui, "Color");
+        let zona = egui::ScrollArea::vertical().id_salt("color").auto_shrink([false, false]);
+        zona.show(ui, |ui| self.controles_color(ui));
+    }
+
+    fn controles_color(&mut self, ui: &mut Ui) {
         color::selector(ui, &mut self.primario, self.texturas.cuadros.id());
         ui.add_space(2.0);
         if let Some((c, sec)) = color::paleta(ui) {
@@ -874,9 +879,39 @@ impl App {
         });
         ui.add_space(2.0);
 
+        let mut orden = None;
+        let marco = egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 4));
+        Panel::bottom("botones-capas").frame(marco).show_separator_line(false).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for (t, ayuda, o) in [
+                    ("+", "Capa nueva", Orden::CapaNueva),
+                    ("−", "Eliminar capa", Orden::CapaBorrar),
+                    ("", "Subir capa", Orden::CapaSubir),
+                    ("", "Bajar capa", Orden::CapaBajar),
+                ] {
+                    let r =
+                        ui.add_sized([28.0, 24.0], egui::Button::new(t)).on_hover_text(ayuda).accessible_name(ayuda);
+                    if t.is_empty() {
+                        let k = if o == Orden::CapaSubir { 1.0 } else { -1.0 };
+                        let v = [(-5.0, 2.5), (0.0, -3.0), (5.0, 2.5)].map(|(x, y)| r.rect.center() + vec2(x, y * k));
+                        ui.painter().add(egui::Shape::line(v.to_vec(), Stroke::new(1.6, ui.visuals().text_color())));
+                    }
+                    if r.clicked() {
+                        orden = Some(o);
+                    }
+                }
+                if ui.button("Duplicar").clicked() {
+                    orden = Some(Orden::CapaDuplicar);
+                }
+                if ui.button("Fusionar").on_hover_text("Juntar con la capa de abajo").clicked() {
+                    orden = Some(Orden::CapaFusionar);
+                }
+            })
+        });
+
         let mut elegir = None;
         let mut nombre_nuevo = None;
-        egui::ScrollArea::vertical().id_salt("capas").max_height(210.0).auto_shrink([false, true]).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("capas").auto_shrink([false, false]).show(ui, |ui| {
             for k in (0..p.doc.capas.len()).rev() {
                 let ancho = ui.available_width();
                 let (r, resp) = ui.allocate_exact_size(vec2(ancho, 38.0), Sense::click());
@@ -952,32 +987,6 @@ impl App {
         if let Some(k) = elegir {
             p.elegir_capa(k);
         }
-        ui.add_space(4.0);
-        let mut orden = None;
-        ui.horizontal(|ui| {
-            for (t, ayuda, o) in [
-                ("+", "Capa nueva", Orden::CapaNueva),
-                ("−", "Eliminar capa", Orden::CapaBorrar),
-                ("", "Subir capa", Orden::CapaSubir),
-                ("", "Bajar capa", Orden::CapaBajar),
-            ] {
-                let r = ui.add_sized([28.0, 24.0], egui::Button::new(t)).on_hover_text(ayuda).accessible_name(ayuda);
-                if t.is_empty() {
-                    let k = if o == Orden::CapaSubir { 1.0 } else { -1.0 };
-                    let v = [(-5.0, 2.5), (0.0, -3.0), (5.0, 2.5)].map(|(x, y)| r.rect.center() + vec2(x, y * k));
-                    ui.painter().add(egui::Shape::line(v.to_vec(), Stroke::new(1.6, ui.visuals().text_color())));
-                }
-                if r.clicked() {
-                    orden = Some(o);
-                }
-            }
-            if ui.button("Duplicar").clicked() {
-                orden = Some(Orden::CapaDuplicar);
-            }
-            if ui.button("Fusionar").on_hover_text("Juntar con la capa de abajo").clicked() {
-                orden = Some(Orden::CapaFusionar);
-            }
-        });
         if let Some(o) = orden {
             self.ejecutar(ui.ctx(), o);
         }
@@ -1355,15 +1364,24 @@ impl eframe::App for App {
         Panel::left("herramientas").frame(marco).exact_size(83.0).resizable(false).show(ui, |ui| {
             ui.add_enabled_ui(libre, |ui| self.caja_herramientas(ui));
         });
-        Panel::right("paneles").frame(marco).exact_size(300.0).resizable(false).show(ui, |ui| {
-            ui.add_enabled_ui(libre, |ui| {
-                self.panel_color(ui);
-                ui.separator();
-                self.panel_capas(ui);
-                ui.separator();
-                self.panel_historial(ui);
-            });
-        });
+        Panel::right("paneles").frame(marco).default_size(300.0).size_range(250.0..=600.0).resizable(true).show(
+            ui,
+            |ui| {
+                if !libre {
+                    ui.disable();
+                }
+                let vacio = egui::Frame::new();
+                let interior = egui::Frame::new().inner_margin(egui::Margin { top: 6, ..Default::default() });
+                // Cada panel deja sitio para los de abajo, por mucho que se estire.
+                let alto = ui.available_height();
+                let color = Panel::top("p-color").frame(vacio).default_size(alto * 0.44).resizable(true);
+                color.size_range(80.0..=(alto - 230.0).max(80.0)).show(ui, |ui| self.panel_color(ui));
+                let alto = ui.available_height();
+                let capas = Panel::top("p-capas").frame(interior).default_size(alto * 0.6).resizable(true);
+                capas.size_range(130.0..=(alto - 80.0).max(130.0)).show(ui, |ui| self.panel_capas(ui));
+                egui::CentralPanel::default().frame(interior).show(ui, |ui| self.panel_historial(ui));
+            },
+        );
         Panel::top("pestanas").frame(marco).show(ui, |ui| ui.add_enabled_ui(libre, |ui| self.barra_pestanas(ui)));
 
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {

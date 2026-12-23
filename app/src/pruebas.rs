@@ -514,3 +514,39 @@ fn el_zoom_no_mueve_lo_que_hay_bajo_el_mouse() {
         assert_eq!((t.state_mut().p().vista.zoom, pos(&t, x, y)), (z, q));
     }
 }
+
+#[test]
+fn paneles_con_tamano_ajustable() {
+    let mut t = abrir(300, 200);
+    // «Capas» tambien es un menu: el titulo del panel es el de mas abajo.
+    let y = |t: &Harness<App>, n: &'static str| {
+        t.get_all_by_label(n).map(|n| n.rect()).max_by(|a, b| a.top().total_cmp(&b.top())).unwrap()
+    };
+    let (capas, hist) = (y(&t, "Capas"), y(&t, "Historial"));
+    let mover = |t: &mut Harness<App>, a: Pos2, d: eframe::egui::Vec2| {
+        t.event(Event::PointerMoved(a));
+        t.run_steps(2);
+        boton(t, a, PointerButton::Primary, true, Modifiers::NONE);
+        for k in 1..=5 {
+            t.event(Event::PointerMoved(a + d * (k as f32 / 5.0)));
+            t.step();
+        }
+        boton(t, a + d, PointerButton::Primary, false, Modifiers::NONE);
+        t.run_steps(3);
+    };
+    // Borde entre capas e historial.
+    let borde = Pos2::new(1130.0, hist.top() - 7.0);
+    mover(&mut t, borde, vec2(0.0, -60.0));
+    let h2 = y(&t, "Historial");
+    assert!((h2.top() - hist.top() + 60.0).abs() < 3.0, "historial de {} a {}", hist.top(), h2.top());
+    // Borde entre color y capas.
+    mover(&mut t, Pos2::new(1130.0, capas.top() - 7.0), vec2(0.0, -80.0));
+    let c2 = y(&t, "Capas");
+    assert!((c2.top() - capas.top() + 80.0).abs() < 3.0, "capas de {} a {}", capas.top(), c2.top());
+    // Ancho de la columna.
+    let antes = y(&t, "Historial").left();
+    mover(&mut t, Pos2::new(antes - 8.0, 400.0), vec2(-120.0, 0.0));
+    let ahora = y(&t, "Historial").left();
+    assert!((ahora - antes + 120.0).abs() < 3.0, "columna de {antes} a {ahora}");
+    captura(&mut t, "paneles");
+}
