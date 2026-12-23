@@ -129,7 +129,7 @@ pub struct App {
     pub op: Opciones,
     pub primario: Tono,
     pub secundario: Tono,
-    hex: String,
+    color: color::EstadoColor,
     texturas: Texturas,
     miniaturas: Vec<(Capa, TextureHandle)>,
     pub dialogo: Option<Dialogo>,
@@ -157,7 +157,7 @@ impl App {
             op: Opciones::default(),
             primario: Tono::de([0, 0, 0, 255]),
             secundario: Tono::de([255; 4]),
-            hex: String::new(),
+            color: Default::default(),
             texturas: Texturas::nuevas(ctx),
             miniaturas: vec![],
             dialogo: None,
@@ -820,29 +820,9 @@ impl App {
     fn panel_color(&mut self, ui: &mut Ui) {
         titulo(ui, "Color");
         let zona = egui::ScrollArea::vertical().id_salt("color").auto_shrink([false, false]);
-        zona.show(ui, |ui| self.controles_color(ui));
-    }
-
-    fn controles_color(&mut self, ui: &mut Ui) {
-        color::selector(ui, &mut self.primario, self.texturas.cuadros.id());
-        ui.add_space(2.0);
-        if let Some((c, sec)) = color::paleta(ui) {
-            if sec { self.secundario.poner(c) } else { self.primario.poner(c) }
-        }
-        ui.horizontal(|ui| {
-            let l = ui.label("#");
-            let id = ui.make_persistent_id("hex");
-            if !ui.memory(|m| m.has_focus(id)) {
-                self.hex = color::a_hex(self.primario.px());
-            }
-            let r = ui.add(egui::TextEdit::singleline(&mut self.hex).id(id).desired_width(78.0)).labelled_by(l.id);
-            if r.changed()
-                && let Some(c) = color::leer_hex(&self.hex)
-            {
-                self.primario.poner(c);
-            }
-            let p = self.primario.px();
-            ui.weak(format!("{} · {} · {}", p[0], p[1], p[2]));
+        zona.show(ui, |ui| {
+            let cuadros = self.texturas.cuadros.id();
+            color::panel(ui, &mut self.primario, &mut self.secundario, &mut self.color, cuadros);
         });
     }
 
@@ -1445,7 +1425,13 @@ impl eframe::App for App {
                 texturas: &self.texturas,
                 activo: self.dialogo.is_none(),
             };
-            let s = self.pestanas[self.actual].ui(ui, &ent);
+            let p = &mut self.pestanas[self.actual];
+            let paso = p.hist.id();
+            let s = p.ui(ui, &ent);
+            let usado = p.hist.id() != paso && self.herramienta.usa_color();
+            if usado {
+                self.color.usar(self.primario.px());
+            }
             if let Some((c, sec)) = s.color {
                 if sec { self.secundario.poner(c) } else { self.primario.poner(c) }
             }

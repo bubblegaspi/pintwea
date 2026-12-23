@@ -586,3 +586,56 @@ fn arrastrar_capas_para_ordenarlas() {
     tecla(&mut t, Modifiers::COMMAND, Key::Z);
     assert_eq!(nombres(&mut t), "Fondo,Capa 4,Capa 2,Capa 3", "se puede deshacer");
 }
+
+#[test]
+fn panel_de_color() {
+    use crate::color::{Tono, a_hex, leer_hex};
+    // HSV no pierde precision para ningun color.
+    for r in (0..256).step_by(15) {
+        for g in (0..256).step_by(5) {
+            for b in (0..256).step_by(17) {
+                let p = [r as u8, g as u8, b as u8, 200];
+                assert_eq!(Tono::de(p).px(), p);
+            }
+        }
+    }
+    assert_eq!(leer_hex(&a_hex([1, 171, 255, 9])), Some([1, 171, 255, 9]));
+    assert_eq!(leer_hex("#ñ12345"), None);
+
+    let mut t = abrir(300, 200);
+    let clic = |t: &mut Harness<App>, n: &str, u: f32, v: f32, b: PointerButton| {
+        let r = t.get_by_label(n).rect();
+        let p = r.min + vec2(r.width() * u, r.height() * v);
+        t.event(Event::PointerMoved(p));
+        t.run_steps(2);
+        boton(t, p, b, true, Modifiers::NONE);
+        boton(t, p, b, false, Modifiers::NONE);
+        t.run_steps(2);
+    };
+    let izq = PointerButton::Primary;
+    // Tercer color de la primera fila de la paleta: rojo puro.
+    clic(&mut t, "Paleta", 2.5 / 16.0, 0.1, izq);
+    assert_eq!(t.state().primario.px(), ROJO);
+    clic(&mut t, "Paleta", 11.5 / 16.0, 0.1, PointerButton::Secondary);
+    assert_eq!(t.state().secundario.px(), [0, 0x26, 0xFF, 255]);
+    // Arriba del todo de la rueda: tono de 90 grados, saturacion completa.
+    clic(&mut t, "Rueda de color", 0.5, 0.0, izq);
+    let c = t.state().primario;
+    assert!((c.h - 0.25).abs() < 0.01 && c.s > 0.99, "{} {}", c.h, c.s);
+    clic(&mut t, "Verde", 0.0, 0.5, izq);
+    assert_eq!(t.state().primario.px()[1], 0);
+    // Editar el secundario no toca el primario.
+    let antes = t.state().primario.px();
+    t.get_by_label_contains("Secundario").click();
+    t.run_steps(2);
+    clic(&mut t, "Opacidad del color", 0.0, 0.5, izq);
+    assert_eq!((t.state().primario.px(), t.state().secundario.px()[3]), (antes, 0));
+    t.get_by_label("Cuadro").click();
+    t.run_steps(3);
+    clic(&mut t, "Cuadro de color", 0.0, 0.0, izq);
+    assert_eq!(t.state().secundario.px()[..3], [255; 3]);
+    t.get_by_label("Intercambiar colores").click();
+    t.run_steps(2);
+    assert_eq!(t.state().secundario.px(), antes);
+    captura(&mut t, "color");
+}

@@ -1,6 +1,7 @@
-//! Selector de color compacto: cuadro de saturacion y brillo, barra de tono, barra de alfa y paleta.
-use eframe::egui::{self, Color32, Mesh, Pos2, Rect, Sense, Shape, Stroke, pos2, vec2};
+//! Panel de color: rueda o cuadro, barras RGB, HSV y alfa, codigo hexadecimal y paleta.
+use eframe::egui::{self, Color32, Mesh, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2, pos2, vec2};
 use nucleo::Px;
+use std::f32::consts::TAU;
 
 /// Se guarda en HSV (todo de 0 a 1) para no perder el tono al pasar por gris o negro.
 #[derive(Clone, Copy, PartialEq)]
@@ -58,31 +59,13 @@ impl Tono {
     }
 }
 
-pub const PALETA: [[u8; 3]; 24] = [
-    [0, 0, 0],
-    [64, 64, 64],
-    [128, 128, 128],
-    [192, 192, 192],
-    [255, 255, 255],
-    [120, 66, 33],
-    [214, 40, 40],
-    [247, 104, 21],
-    [252, 191, 73],
-    [255, 235, 59],
-    [167, 201, 87],
-    [56, 142, 60],
-    [0, 121, 107],
-    [38, 198, 218],
-    [33, 150, 243],
-    [21, 71, 180],
-    [63, 55, 201],
-    [114, 9, 183],
-    [181, 23, 158],
-    [240, 98, 146],
-    [255, 205, 178],
-    [229, 152, 155],
-    [181, 131, 141],
-    [109, 104, 117],
+/// La paleta clasica de Paint.NET: puros, oscuros, claros y apagados.
+#[rustfmt::skip]
+const PALETA: [u32; 64] = [
+    0x000000, 0x404040, 0xFF0000, 0xFF6A00, 0xFFD800, 0xB6FF00, 0x4CFF00, 0x00FF21, 0x00FF90, 0x00FFFF, 0x0094FF, 0x0026FF, 0x4800FF, 0xB200FF, 0xFF00DC, 0xFF006E,
+    0xFFFFFF, 0x808080, 0x7F0000, 0x7F3300, 0x7F6A00, 0x5B7F00, 0x267F00, 0x007F0E, 0x007F46, 0x007F7F, 0x004A7F, 0x00137F, 0x21007F, 0x57007F, 0x7F006E, 0x7F0037,
+    0xA0A0A0, 0x303030, 0xFF7F7F, 0xFFB27F, 0xFFE97F, 0xDAFF7F, 0xA5FF7F, 0x7FFF8E, 0x7FFFC5, 0x7FFFFF, 0x7FC9FF, 0x7F92FF, 0xA17FFF, 0xD67FFF, 0xFF7FED, 0xFF7FB6,
+    0xC0C0C0, 0x606060, 0x7F3F3F, 0x7F593F, 0x7F743F, 0x6D7F3F, 0x527F3F, 0x3F7F47, 0x3F7F62, 0x3F7F7F, 0x3F647F, 0x3F497F, 0x503F7F, 0x6B3F7F, 0x7F3F76, 0x7F3F5B,
 ];
 
 fn c32(p: Px) -> Color32 {
@@ -108,47 +91,226 @@ fn malla(p: &egui::Painter, r: Rect, nx: usize, ny: usize, f: impl Fn(f32, f32) 
     p.add(Shape::mesh(m));
 }
 
-fn arrastre(ui: &mut egui::Ui, alto: f32, nombre: &str) -> (Rect, Option<Pos2>) {
-    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), alto), Sense::click_and_drag());
+fn arrastre(ui: &mut egui::Ui, tam: Vec2, nombre: &str) -> (Rect, Option<Pos2>) {
+    let (r, resp) = ui.allocate_exact_size(tam, Sense::click_and_drag());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, nombre));
-    let p = resp.interact_pointer_pos().filter(|_| resp.is_pointer_button_down_on() || resp.clicked());
-    (r, p.map(|p| pos2(((p.x - r.min.x) / r.width()).clamp(0.0, 1.0), ((p.y - r.min.y) / r.height()).clamp(0.0, 1.0))))
+    (r, resp.interact_pointer_pos().filter(|_| resp.is_pointer_button_down_on() || resp.clicked()))
 }
 
-fn marca(p: &egui::Painter, r: Rect, u: f32) {
-    let x = r.left() + u * r.width();
-    let m = Rect::from_center_size(pos2(x, r.center().y), vec2(5.0, r.height() + 4.0));
-    p.rect(m, 2.0, Color32::WHITE, Stroke::new(1.0, Color32::from_black_alpha(160)), egui::StrokeKind::Outside);
+fn fondo_cuadros(p: &egui::Painter, r: Rect, cuadros: egui::TextureId) {
+    let mut m = Mesh::with_texture(cuadros);
+    m.add_rect_with_uv(r, Rect::from_min_size(Pos2::ZERO, r.size() / 14.0), Color32::WHITE);
+    p.add(Shape::mesh(m));
 }
 
-pub fn selector(ui: &mut egui::Ui, t: &mut Tono, cuadros: egui::TextureId) {
-    let c = t;
-    let (r, q) = arrastre(ui, 130.0, "Saturación y brillo");
-    if let Some(q) = q {
-        (c.s, c.v) = (q.x, 1.0 - q.y);
-    }
-    let p = ui.painter().clone();
-    malla(&p, r, 16, 16, |u, v| Tono::c32(c.h, u, 1.0 - v, 1.0));
-    let m = r.lerp_inside(vec2(c.s, 1.0 - c.v));
+fn punto(p: &egui::Painter, m: Pos2) {
     p.circle_stroke(m, 5.0, Stroke::new(3.0, Color32::from_black_alpha(150)));
     p.circle_stroke(m, 5.0, Stroke::new(1.5, Color32::WHITE));
+}
 
-    let (r, q) = arrastre(ui, 14.0, "Tono");
+/// El angulo es el tono y la distancia al centro la saturacion.
+fn rueda(ui: &mut egui::Ui, lado: f32, t: &mut Tono) {
+    let (r, q) = arrastre(ui, vec2(lado, lado), "Rueda de color");
+    let (c, radio) = (r.center(), lado / 2.0 - 2.0);
     if let Some(q) = q {
-        c.h = q.x.min(0.9999);
+        let d = q - c;
+        if t.v == 0.0 {
+            // En negro cualquier tono se ve igual: se sube el brillo para que elegir sirva de algo.
+            t.v = 1.0;
+        }
+        t.s = (d.length() / radio).min(1.0);
+        if d.length() > 0.5 {
+            t.h = (-d.y).atan2(d.x).rem_euclid(TAU) / TAU;
+        }
     }
-    malla(&p, r, 36, 1, |u, _| Tono::c32(u, 1.0, 1.0, 1.0));
-    marca(&p, r, c.h);
+    const N: u32 = 72;
+    const ANILLOS: u32 = 6;
+    let en = |i: u32, j: u32| {
+        let (h, s) = (i as f32 / N as f32, j as f32 / ANILLOS as f32);
+        (c + vec2((h * TAU).cos(), -(h * TAU).sin()) * radio * s, Tono::c32(h, s, 1.0, 1.0))
+    };
+    let mut m = Mesh::default();
+    for j in 0..=ANILLOS {
+        for i in 0..=N {
+            let (p, c) = en(i, j);
+            m.colored_vertex(p, c);
+        }
+    }
+    for j in 0..ANILLOS {
+        for i in 0..N {
+            let a = j * (N + 1) + i;
+            m.add_triangle(a, a + 1, a + N + 1);
+            m.add_triangle(a + 1, a + N + 2, a + N + 1);
+        }
+    }
+    let p = ui.painter();
+    p.add(Shape::mesh(m));
+    // Tapa los dientes del borde.
+    p.circle_stroke(c, radio, Stroke::new(1.5, ui.visuals().panel_fill));
+    punto(p, c + vec2((t.h * TAU).cos(), -(t.h * TAU).sin()) * radio * t.s);
+}
 
-    let (r, q) = arrastre(ui, 14.0, "Transparencia");
+/// Saturacion en horizontal y brillo en vertical.
+fn cuadro(ui: &mut egui::Ui, lado: f32, t: &mut Tono) {
+    let (r, q) = arrastre(ui, vec2(lado, lado), "Cuadro de color");
     if let Some(q) = q {
-        c.a = q.x;
+        t.s = ((q.x - r.left()) / r.width()).clamp(0.0, 1.0);
+        t.v = 1.0 - ((q.y - r.top()) / r.height()).clamp(0.0, 1.0);
     }
-    let mut fondo = Mesh::with_texture(cuadros);
-    fondo.add_rect_with_uv(r, Rect::from_min_size(Pos2::ZERO, r.size() / 14.0), Color32::WHITE);
-    p.add(Shape::mesh(fondo));
-    malla(&p, r, 16, 1, |u, _| Tono::c32(c.h, c.s, c.v, u));
-    marca(&p, r, c.a);
+    malla(ui.painter(), r, 16, 16, |u, v| Tono::c32(t.h, u, 1.0 - v, 1.0));
+    punto(ui.painter(), r.lerp_inside(vec2(t.s, 1.0 - t.v)));
+}
+
+/// Fila con letra, barra de color y numero. `valor` va de 0 a 1; `escala` es el maximo que se muestra.
+fn barra(
+    ui: &mut egui::Ui,
+    (letra, nombre): (&str, &str),
+    valor: f32,
+    escala: f32,
+    cuadros: Option<egui::TextureId>,
+    f: impl Fn(f32) -> Color32,
+) -> Option<f32> {
+    let mut nuevo = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 5.0;
+        let ancho = ui.available_width();
+        ui.add_sized([11.0, 16.0], egui::Label::new(letra));
+        let (r, q) = arrastre(ui, vec2((ancho - 11.0 - 42.0 - 10.0).max(20.0), 14.0), nombre);
+        if let Some(q) = q {
+            nuevo = Some(((q.x - r.left()) / r.width()).clamp(0.0, 1.0));
+        }
+        if let Some(c) = cuadros {
+            fondo_cuadros(ui.painter(), r, c);
+        }
+        malla(ui.painter(), r, 24, 1, |u, _| f(u));
+        let x = r.left() + nuevo.unwrap_or(valor) * r.width();
+        let m = Rect::from_center_size(pos2(x.clamp(r.left() + 2.0, r.right() - 2.0), r.center().y), vec2(4.0, 17.0));
+        ui.painter().rect(
+            m,
+            1.5,
+            Color32::WHITE,
+            Stroke::new(1.0, Color32::from_black_alpha(190)),
+            StrokeKind::Outside,
+        );
+        let mut n = (nuevo.unwrap_or(valor) * escala).round();
+        let caja = egui::DragValue::new(&mut n).range(0.0..=escala).fixed_decimals(0);
+        ui.spacing_mut().button_padding = vec2(2.0, 0.0);
+        if ui.add_sized([42.0, 16.0], caja).accessible_name(format!("{nombre}, valor")).changed() {
+            nuevo = Some(n / escala);
+        }
+    });
+    nuevo
+}
+
+fn barras(ui: &mut egui::Ui, t: &mut Tono, cuadros: egui::TextureId) {
+    ui.spacing_mut().item_spacing.y = 3.0;
+    ui.spacing_mut().interact_size.y = 16.0;
+    let p = t.px();
+    for (i, n) in [("R", "Rojo"), ("G", "Verde"), ("B", "Azul")].into_iter().enumerate() {
+        let con = |u: f32| {
+            let mut q = p;
+            q[i] = (u * 255.0).round() as u8;
+            q
+        };
+        let f = |u| {
+            let q = con(u);
+            Color32::from_rgb(q[0], q[1], q[2])
+        };
+        if let Some(v) = barra(ui, n, p[i] as f32 / 255.0, 255.0, None, f) {
+            t.poner(con(v));
+        }
+    }
+    let c = *t;
+    if let Some(v) = barra(ui, ("H", "Tono"), c.h, 360.0, None, |u| Tono::c32(u, 1.0, 1.0, 1.0)) {
+        t.h = v;
+    }
+    if let Some(v) = barra(ui, ("S", "Saturación"), c.s, 100.0, None, |u| Tono::c32(c.h, u, c.v, 1.0)) {
+        t.s = v;
+    }
+    if let Some(v) = barra(ui, ("V", "Brillo del color"), c.v, 100.0, None, |u| Tono::c32(c.h, c.s, u, 1.0)) {
+        t.v = v;
+    }
+    if let Some(v) = barra(ui, ("A", "Opacidad del color"), c.a, 255.0, Some(cuadros), |u| Tono::c32(c.h, c.s, c.v, u))
+    {
+        t.a = v;
+    }
+}
+
+#[derive(Default)]
+pub struct EstadoColor {
+    /// Se esta editando el secundario.
+    pub secundario: bool,
+    cuadro: bool,
+    hex: String,
+    recientes: Vec<Px>,
+}
+
+impl EstadoColor {
+    pub fn usar(&mut self, c: Px) {
+        self.recientes.retain(|r| *r != c);
+        self.recientes.insert(0, c);
+        self.recientes.truncate(16);
+    }
+}
+
+pub fn panel(ui: &mut egui::Ui, a: &mut Tono, b: &mut Tono, e: &mut EstadoColor, cuadros: egui::TextureId) {
+    ui.horizontal(|ui| {
+        for (sec, nombre, c) in [(false, "Primario", a.px()), (true, "Secundario", b.px())] {
+            let elegido = e.secundario == sec;
+            let texto = egui::Button::selectable(elegido, format!("       {nombre}"));
+            let r = ui.add(texto).on_hover_text("Elegir cuál de los dos colores se edita");
+            let q = Rect::from_center_size(r.rect.left_center() + vec2(15.0, 0.0), vec2(16.0, 16.0));
+            fondo_cuadros(ui.painter(), q, cuadros);
+            ui.painter().rect(q, 0.0, c32(c), Stroke::new(1.0, Color32::from_gray(200)), StrokeKind::Inside);
+            if r.clicked() {
+                e.secundario = sec;
+            }
+        }
+        if ui.button("X").on_hover_text("Intercambiar (tecla X)").accessible_name("Intercambiar colores").clicked() {
+            std::mem::swap(a, b);
+        }
+        if ui.button("B/N").on_hover_text("Volver a negro y blanco").clicked() {
+            a.poner([0, 0, 0, 255]);
+            b.poner([255; 4]);
+        }
+    });
+    ui.add_space(3.0);
+    let t = if e.secundario { &mut *b } else { &mut *a };
+    let lado = (ui.available_width() * 0.46).clamp(118.0, 230.0);
+    ui.horizontal_top(|ui| {
+        ui.vertical(|ui| {
+            ui.set_width(lado);
+            if e.cuadro { cuadro(ui, lado, t) } else { rueda(ui, lado, t) }
+        });
+        ui.vertical(|ui| barras(ui, t, cuadros));
+    });
+    ui.horizontal(|ui| {
+        ui.selectable_value(&mut e.cuadro, false, "Rueda");
+        ui.selectable_value(&mut e.cuadro, true, "Cuadro");
+        ui.add_space(8.0);
+        let l = ui.label("#");
+        let id = ui.make_persistent_id("hex");
+        if !ui.memory(|m| m.has_focus(id)) {
+            e.hex = a_hex(t.px());
+        }
+        let campo = egui::TextEdit::singleline(&mut e.hex).id(id).desired_width(74.0);
+        if ui.add(campo).labelled_by(l.id).changed()
+            && let Some(c) = leer_hex(&e.hex)
+        {
+            t.poner(c);
+        }
+    });
+    ui.add_space(3.0);
+    let colores: Vec<Px> = PALETA.iter().map(|c| [(c >> 16) as u8, (c >> 8) as u8, *c as u8, 255]).collect();
+    let mut elegido = muestrario(ui, "Paleta", &colores, cuadros);
+    if !e.recientes.is_empty() {
+        ui.weak("Usados hace poco");
+        elegido = elegido.or(muestrario(ui, "Recientes", &e.recientes, cuadros));
+    }
+    if let Some((c, otro)) = elegido {
+        // El clic derecho va al color que no se esta editando.
+        if otro != e.secundario { b.poner(c) } else { a.poner(c) }
+    }
 }
 
 /// Muestra de los dos colores. Clic en el de atras para intercambiarlos.
@@ -166,21 +328,31 @@ pub fn muestras(ui: &mut egui::Ui, a: Px, b: Px, cuadros: egui::TextureId) -> bo
     resp.clicked()
 }
 
-/// Devuelve el color elegido y si va al secundario (clic derecho).
-pub fn paleta(ui: &mut egui::Ui) -> Option<(Px, bool)> {
-    const COL: usize = 12;
-    let lado = ui.available_width() / COL as f32;
-    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), lado * 2.0), Sense::click());
+/// Cuadricula de colores. Devuelve el elegido y si fue con el boton derecho.
+fn muestrario(ui: &mut egui::Ui, nombre: &str, colores: &[Px], cuadros: egui::TextureId) -> Option<(Px, bool)> {
+    const COL: usize = 16;
+    let lado = (ui.available_width() / COL as f32).min(26.0);
+    let tam = vec2(lado * COL as f32, lado * colores.len().div_ceil(COL) as f32);
+    let (r, resp) = ui.allocate_exact_size(tam, Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, nombre));
     let celda = |i: usize| {
-        Rect::from_min_size(r.min + vec2((i % COL) as f32, (i / COL) as f32) * lado, vec2(lado, lado)).shrink(1.0)
+        Rect::from_min_size(r.min + vec2((i % COL) as f32, (i / COL) as f32) * lado, vec2(lado, lado)).shrink(0.75)
     };
-    for (i, c) in PALETA.iter().enumerate() {
-        ui.painter().rect_filled(celda(i), 2.0, Color32::from_rgb(c[0], c[1], c[2]));
+    let raton = resp.hover_pos();
+    let mut sobre = None;
+    for (i, c) in colores.iter().enumerate() {
+        if c[3] < 255 {
+            fondo_cuadros(ui.painter(), celda(i), cuadros);
+        }
+        ui.painter().rect_filled(celda(i), 0.0, c32(*c));
+        if raton.is_some_and(|p| celda(i).expand(0.75).contains(p)) {
+            sobre = Some(*c);
+            ui.painter().rect_stroke(celda(i), 0.0, Stroke::new(2.0, Color32::WHITE), StrokeKind::Inside);
+        }
     }
-    let i =
-        (0..PALETA.len()).find(|&i| resp.interact_pointer_pos().is_some_and(|p| celda(i).expand(1.0).contains(p)))?;
-    let [r, g, b] = PALETA[i];
-    (resp.clicked() || resp.secondary_clicked()).then_some(([r, g, b, 255], resp.secondary_clicked()))
+    let c = sobre?;
+    let resp = resp.on_hover_text_at_pointer(format!("#{}\nClic: color en edición. Clic derecho: el otro.", a_hex(c)));
+    (resp.clicked() || resp.secondary_clicked()).then_some((c, resp.secondary_clicked()))
 }
 
 pub fn leer_hex(s: &str) -> Option<Px> {

@@ -105,6 +105,10 @@ impl Herramienta {
         matches!(self, SelRect | SelElipse | Lazo | Varita)
     }
 
+    pub fn usa_color(self) -> bool {
+        matches!(self, Pincel | Lapiz | Bote | Degradado | Linea | Rectangulo | Elipse)
+    }
+
     /// Herramientas con punta redonda de tamano ajustable.
     pub fn es_pincel(self) -> bool {
         matches!(self, Pincel | Borrador | Difuminar | Linea)
