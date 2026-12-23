@@ -5,6 +5,8 @@ use crate::herramientas::{Herramienta, Opciones};
 use crate::iconos;
 use crate::nueva::Nueva;
 use crate::pestana::{Entorno, Pestana, miniatura};
+use crate::recordar::Carpetas;
+use crate::recuperar::{self, Abandonada, Memoria, Plazos};
 use crate::traer::{self, Fallo, Lote, Origen, Traida};
 use crate::vista::Texturas;
 use eframe::egui::{
@@ -80,6 +82,8 @@ pub enum Dialogo {
         fallos: Vec<Fallo>,
     },
     Atajos,
+    /// Copias de una sesion que se cerro sin guardar.
+    Recuperar(Vec<Abandonada>),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -182,7 +186,7 @@ pub struct App {
     pub op: Opciones,
     pub primario: Tono,
     pub secundario: Tono,
-    color: color::EstadoColor,
+    pub color: color::EstadoColor,
     texturas: Texturas,
     miniaturas: Vec<(Capa, TextureHandle)>,
     pub dialogo: Option<Dialogo>,
@@ -203,7 +207,8 @@ pub struct App {
     rx: Receiver<Mensaje>,
     esperando: usize,
     cerrar_al_guardar: Option<u64>,
-    salir: bool,
+    pub salir: bool,
+    pub memoria: Memoria,
     portapapeles: Option<arboard::Clipboard>,
     pub copiado: Option<(usize, usize, Vec<nucleo::Px>)>,
 }
@@ -239,10 +244,12 @@ impl App {
             esperando: 0,
             cerrar_al_guardar: None,
             salir: false,
+            memoria: Default::default(),
             portapapeles: None,
             copiado: None,
         };
         a.agregar("Sin título".into(), None, Documento::nuevo(1280, 720, Some([255; 4])));
+        a.activar_memoria(ctx, Carpetas::del_usuario(), Plazos::default());
         for r in rutas {
             a.abrir(ctx, r);
         }
@@ -258,6 +265,9 @@ impl App {
         {
             self.pestanas.clear();
         }
+        if let Some(r) = &ruta {
+            self.anotar_reciente(r);
+        }
         self.siguiente_id += 1;
         self.pestanas.push(Pestana::nueva(self.siguiente_id, nombre, ruta, doc));
         self.actual = self.pestanas.len() - 1;
@@ -268,7 +278,7 @@ impl App {
         &mut self.pestanas[i]
     }
 
-    fn avisar(&mut self, s: impl Into<String>) {
+    pub fn avisar(&mut self, s: impl Into<String>) {
         self.aviso = Some((s.into(), Instant::now()));
     }
 
@@ -286,6 +296,7 @@ impl App {
     pub fn abrir(&mut self, ctx: &egui::Context, ruta: PathBuf) {
         if let Some(i) = self.pestanas.iter().position(|p| p.ruta.as_ref() == Some(&ruta)) {
             self.actual = i;
+            self.anotar_reciente(&ruta);
             return;
         }
         self.en_hilo(ctx, move || {
@@ -402,6 +413,7 @@ impl App {
                 }
                 Mensaje::Guardada { id, paso, ruta, r: Ok(()) } => {
                     self.avisar(format!("Guardado en {}", ruta.display()));
+                    self.anotar_reciente(&ruta);
                     if let Some(p) = self.pestanas.iter_mut().find(|p| p.id == id) {
                         p.hist.marcar_guardado(paso);
                         p.nombre = nombre_de(&ruta);
@@ -825,6 +837,7 @@ impl App {
                 ui.set_min_width(230.0);
                 op(ui, "Nueva…", Orden::Nuevo);
                 op(ui, "Abrir…", Orden::Abrir);
+                self.menu_recientes(ui);
                 if ui.button("Importar como capa…").clicked() {
                     pegar_archivo = true;
                 }
@@ -1395,6 +1408,7 @@ impl App {
             ui.set_width(match d {
                 Dialogo::Atajos => 430.0,
                 Dialogo::Error { .. } | Dialogo::Agrandar { .. } => 370.0,
+                Dialogo::Recuperar(_) => 460.0,
                 _ => 320.0,
             });
             ui.spacing_mut().item_spacing.y = 8.0;
@@ -1612,6 +1626,7 @@ impl App {
                 let b = egui::Button::new(RichText::new("Entendido").color(Color32::WHITE)).fill(ACENTO);
                 if ui.add(b).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) { Fin::Cancelar } else { Fin::Seguir }
             }
+            Dialogo::Recuperar(v) => recuperar::cuerpo(ui, v, self.texturas.cuadros.id()),
             Dialogo::Atajos => {
                 ui.heading("Atajos de teclado");
                 egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
@@ -1684,6 +1699,7 @@ impl App {
                 self.salir = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
+            Dialogo::Recuperar(v) => self.recuperar_marcadas(ctx, v),
             Dialogo::Error { .. } | Dialogo::Atajos => {}
         }
     }
@@ -1695,6 +1711,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
+        self.terminar_memoria();
         #[cfg(target_os = "linux")]
         drop(self.escucha.take());
     }
@@ -1712,6 +1729,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.recibir();
+        self.atender_memoria();
         if ctx.input(|i| i.viewport().close_requested())
             && !self.salir
             && self.pestanas.iter().any(|p| p.hist.modificado())
@@ -1739,30 +1757,35 @@ impl eframe::App for App {
         Panel::left("herramientas").frame(marco).exact_size(83.0).resizable(false).show(ui, |ui| {
             ui.add_enabled_ui(libre, |ui| self.caja_herramientas(ui));
         });
-        Panel::right("paneles").frame(marco).default_size(300.0).size_range(250.0..=600.0).resizable(true).show(
-            ui,
-            |ui| {
-                if !libre {
-                    ui.disable();
-                }
-                let vacio = egui::Frame::new();
-                let interior = egui::Frame::new().inner_margin(egui::Margin { top: 6, ..Default::default() });
-                // Cada panel deja sitio para los de abajo, por mucho que se estire.
-                let alto = ui.available_height();
-                // Con «Más» necesita mas sitio. Cada modo recuerda el alto que se le dio.
-                let (id, inicial) = if self.color.mas {
-                    ("p-color-mas", (alto - 245.0).min(560.0))
-                } else {
-                    ("p-color", (alto * 0.49).min(360.0))
-                };
-                let color = Panel::top(id).frame(vacio).default_size(inicial).resizable(true);
-                color.size_range(80.0..=(alto - 245.0).max(80.0)).show(ui, |ui| self.panel_color(ui));
-                let alto = ui.available_height();
-                let capas = Panel::top("p-capas").frame(interior).default_size(alto * 0.6).resizable(true);
-                capas.size_range(150.0..=(alto - 80.0).max(150.0)).show(ui, |ui| self.panel_capas(ui));
-                egui::CentralPanel::default().frame(interior).show(ui, |ui| self.panel_historial(ui));
-            },
-        );
+        let guardados = self.memoria.ajustes.clone();
+        let (mut alto_color, mut alto_capas) = (0.0, 0.0);
+        let columna = Panel::right("paneles").frame(marco).default_size(guardados.ancho_paneles.unwrap_or(300.0));
+        let columna = columna.size_range(250.0..=600.0).resizable(true).show(ui, |ui| {
+            if !libre {
+                ui.disable();
+            }
+            let vacio = egui::Frame::new();
+            let interior = egui::Frame::new().inner_margin(egui::Margin { top: 6, ..Default::default() });
+            // Cada panel deja sitio para los de abajo, por mucho que se estire.
+            let alto = ui.available_height();
+            // Con «Más» necesita mas sitio. Cada modo recuerda el alto que se le dio.
+            let (id, inicial) = if self.color.mas {
+                ("p-color-mas", (alto - 245.0).min(560.0))
+            } else {
+                ("p-color", (alto * 0.49).min(360.0))
+            };
+            let elegido = if self.color.mas { guardados.alto_color_mas } else { guardados.alto_color };
+            let color = Panel::top(id).frame(vacio).default_size(elegido.unwrap_or(inicial)).resizable(true);
+            let r = color.size_range(80.0..=(alto - 245.0).max(80.0)).show(ui, |ui| self.panel_color(ui));
+            alto_color = r.response.rect.height();
+            let alto = ui.available_height();
+            let inicial = guardados.alto_capas.unwrap_or(alto * 0.6);
+            let capas = Panel::top("p-capas").frame(interior).default_size(inicial).resizable(true);
+            let r = capas.size_range(150.0..=(alto - 80.0).max(150.0)).show(ui, |ui| self.panel_capas(ui));
+            alto_capas = r.response.rect.height();
+            egui::CentralPanel::default().frame(interior).show(ui, |ui| self.panel_historial(ui));
+        });
+        self.medir_paneles(&ctx, columna.response.rect.width(), alto_color, alto_capas);
         Panel::top("pestanas").frame(marco).show(ui, |ui| ui.add_enabled_ui(libre, |ui| self.barra_pestanas(ui)));
 
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
@@ -1797,6 +1820,7 @@ impl eframe::App for App {
             }
         });
         self.dialogos(&ctx);
+        self.recordar_cambios(&ctx);
     }
 }
 
@@ -1924,7 +1948,7 @@ fn titulo_fallo(accion: &str, fallos: &[Fallo]) -> String {
 }
 
 /// Recorta por el medio los nombres larguisimos, para que se siga viendo la extension.
-fn corto(s: &str) -> String {
+pub(crate) fn corto(s: &str) -> String {
     let c: Vec<char> = s.chars().collect();
     if c.len() <= 44 {
         return s.into();
