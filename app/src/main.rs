@@ -26,10 +26,13 @@ use eframe::egui;
 fn main() -> eframe::Result {
     let rutas: Vec<_> = std::env::args_os().skip(1).map(std::path::PathBuf::from).collect();
     let (tamano, maximizada) = recordar::ventana_guardada();
+    // En Wayland el icono sale del archivo .desktop; esto es para X11.
+    let icono = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icono.png")).unwrap_or_default();
     let opciones = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Lienzo")
             .with_app_id("lienzo")
+            .with_icon(icono)
             .with_inner_size(tamano)
             .with_maximized(maximizada)
             .with_min_inner_size([760.0, 480.0]),
