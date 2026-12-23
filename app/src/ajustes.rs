@@ -4,6 +4,8 @@ use nucleo::filtros::{Ajuste, Borde, Direccion};
 
 const DIRECCIONES: [(Direccion, &str); 3] =
     [(Direccion::Fuera, "Hacia fuera"), (Direccion::Dentro, "Hacia dentro"), (Direccion::Ambas, "Ambas")];
+const FORMAS: [(u32, &str); 6] =
+    [(0, "Círculo"), (3, "Triángulo"), (4, "Cuadrado"), (5, "Pentágono"), (6, "Hexágono"), (8, "Octágono")];
 const MEDIO: [f32; 2] = [0.0, 0.0];
 const EXTENDER: Borde = Borde::Extender;
 const BORDES: [(Borde, &str); 3] =
@@ -14,7 +16,7 @@ pub const DESENFOQUES: [Ajuste; 8] = [
     Ajuste::Movimiento { angulo: 25.0, distancia: 10.0, centrado: true, calidad: 5, borde: EXTENDER },
     Ajuste::Radial { angulo: 2.0, centro: MEDIO, centrado: true, calidad: 5, borde: EXTENDER },
     Ajuste::Zoom { cantidad: 10.0, centro: MEDIO, direccion: Direccion::Fuera, calidad: 5, borde: Borde::Extender },
-    Ajuste::Lente { radio: 8.0, brillo: 0.0, borde: EXTENDER },
+    Ajuste::Lente { radio: 8.0, brillo: 0.0, lados: 0, giro: 0.0, calidad: 10, borde: EXTENDER },
     Ajuste::Superficie { radio: 6.0, umbral: 15.0 },
     Ajuste::Mediana { radio: 5.0, percentil: 50.0 },
     Ajuste::Fragmentos { cantidad: 4.0, distancia: 8.0, giro: 0.0 },
@@ -66,9 +68,12 @@ pub fn controles(ui: &mut Ui, a: &mut Ajuste) {
             // Hacia fuera, con el centro dentro de la imagen, nunca se mira mas alla del borde.
             ui.add_enabled_ui(*direccion != Direccion::Fuera, |ui| bordes(ui, borde));
         }
-        Ajuste::Lente { radio, brillo, borde } => {
+        Ajuste::Lente { radio, brillo, lados, giro, calidad, borde } => {
             fila(ui, "Radio", radio, 1.0..=100.0);
             fila(ui, "Realce de luces", brillo, 0.0..=100.0);
+            lista(ui, "Forma", lados, &FORMAS);
+            ui.add_enabled_ui(*lados >= 3, |ui| dial(ui, "Rotación", giro));
+            fila_calidad(ui, calidad);
             bordes(ui, borde);
         }
         Ajuste::Superficie { radio, umbral } => {

@@ -72,21 +72,11 @@ fn filas(v: &mut [[f32; 4]], w: usize, radio: f32, borde: Borde) {
             };
             for _ in 0..3 {
                 tmp.copy_from_slice(fila);
-                let en = |i: isize| tmp[borde.indice(i, n as isize)];
-                let mut suma = [0f64; 4];
-                for i in -m..=m {
-                    let p = en(i);
-                    for c in 0..4 {
-                        suma[c] += p[c] as f64;
-                    }
-                }
-                for (i, sale) in fila.iter_mut().enumerate() {
-                    let i = i as isize;
-                    let (a, b, viejo) = (en(i - m - 1), en(i + m + 1), en(i - m));
-                    for c in 0..4 {
-                        sale[c] = (suma[c] as f32 + f * (a[c] + b[c])) * k;
-                        suma[c] += (b[c] - viejo[c]) as f64;
-                    }
+                // El borde se decide fuera del bucle: la caja corre lo mismo que sin opciones.
+                if borde == Borde::Reflejar {
+                    caja(fila, m, f, k, |i| tmp[borde.indice(i, n as isize)]);
+                } else {
+                    caja(fila, m, f, k, |i| tmp[i.clamp(0, n as isize - 1) as usize]);
                 }
             }
             if margen > 0 {
@@ -94,6 +84,26 @@ fn filas(v: &mut [[f32; 4]], w: usize, radio: f32, borde: Borde) {
             }
         },
     );
+}
+
+/// Una pasada de caja de radio `m + f`; `en(i)` da la entrada, tambien fuera de la fila.
+#[inline]
+fn caja(sale: &mut [[f32; 4]], m: isize, f: f32, k: f32, en: impl Fn(isize) -> [f32; 4]) {
+    let mut suma = [0f64; 4];
+    for i in -m..=m {
+        let p = en(i);
+        for c in 0..4 {
+            suma[c] += p[c] as f64;
+        }
+    }
+    for (i, sale) in sale.iter_mut().enumerate() {
+        let i = i as isize;
+        let (a, b, viejo) = (en(i - m - 1), en(i + m + 1), en(i - m));
+        for c in 0..4 {
+            sale[c] = (suma[c] as f32 + f * (a[c] + b[c])) * k;
+            suma[c] += (b[c] - viejo[c]) as f64;
+        }
+    }
 }
 
 fn trasponer(v: &[[f32; 4]], w: usize, h: usize) -> Vec<[f32; 4]> {
@@ -171,6 +181,12 @@ pub enum Ajuste {
     Lente {
         radio: f32,
         brillo: f32,
+        /// Lados del diafragma; menos de 3 es un circulo.
+        lados: u32,
+        /// Grados.
+        giro: f32,
+        /// De 1 a 10: parte de las filas de la forma que se leen. 10 son todas.
+        calidad: u32,
         borde: Borde,
     },
     Superficie {
@@ -303,7 +319,9 @@ impl Ajuste {
                     Ajuste::Zoom { cantidad, centro, direccion, calidad, borde } => {
                         efectos::zoom(base, area, cantidad, centro, direccion, calidad, borde, no)
                     }
-                    Ajuste::Lente { radio, brillo, borde } => efectos::lente(base, area, radio, brillo, borde, no),
+                    Ajuste::Lente { radio, brillo, lados, giro, calidad, borde } => {
+                        efectos::lente(base, area, radio, brillo, lados, giro, calidad, borde, no)
+                    }
                     Ajuste::Superficie { radio, umbral } => efectos::superficie(base, area, entero(radio), umbral, no),
                     Ajuste::Fragmentos { cantidad, distancia, giro } => {
                         efectos::fragmentos(base, area, entero(cantidad), distancia, giro, no)

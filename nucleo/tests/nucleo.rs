@@ -350,8 +350,9 @@ fn vecinales() -> Vec<Ajuste> {
         Ajuste::Movimiento { angulo: 30.0, distancia: 15.0, centrado: true, calidad: 5, borde: Borde::Extender },
         Ajuste::Radial { angulo: 40.0, centro, centrado: true, calidad: 5, borde: Borde::Extender },
         Ajuste::Zoom { cantidad: 60.0, centro, direccion: Direccion::Fuera, calidad: 5, borde: Borde::Extender },
-        Ajuste::Lente { radio: 6.0, brillo: 0.0, borde: Borde::Extender },
-        Ajuste::Lente { radio: 6.0, brillo: 80.0, borde: Borde::Extender },
+        Ajuste::Lente { radio: 6.0, brillo: 0.0, lados: 0, giro: 0.0, calidad: 10, borde: Borde::Extender },
+        Ajuste::Lente { radio: 6.0, brillo: 80.0, lados: 0, giro: 0.0, calidad: 10, borde: Borde::Extender },
+        Ajuste::Lente { radio: 7.0, brillo: 40.0, lados: 5, giro: 30.0, calidad: 4, borde: Borde::Reflejar },
         Ajuste::Superficie { radio: 5.0, umbral: 30.0 },
         Ajuste::Fragmentos { cantidad: 5.0, distancia: 9.0, giro: 20.0 },
         Ajuste::Mediana { radio: 5.0, percentil: 50.0 },
@@ -415,7 +416,8 @@ fn cada_desenfoque_hace_lo_suyo() {
     }
     .aplicar(&mut c, &base, None);
     assert!(luz(&c, 85, 50) > 5 && luz(&c, 80, 54) == 0, "se estira desde el centro");
-    Ajuste::Lente { radio: 5.0, brillo: 0.0, borde: Borde::Extender }.aplicar(&mut c, &base, None);
+    Ajuste::Lente { radio: 5.0, brillo: 0.0, lados: 0, giro: 0.0, calidad: 10, borde: Borde::Extender }
+        .aplicar(&mut c, &base, None);
     let suma: u32 = c.extraer(Area::new(40, 40, 61, 61)).iter().map(|p| p[0] as u32).sum();
     assert!((200..=310).contains(&suma) && luz(&c, 50, 45) == luz(&c, 50, 50) && luz(&c, 54, 54) == 0, "{suma}");
     // La mediana borra el punto suelto y conserva los bordes.
@@ -544,7 +546,7 @@ fn con_borde(borde: Borde) -> [Ajuste; 5] {
         Ajuste::Desenfoque { radio: 12.0, borde },
         Ajuste::Movimiento { angulo: 45.0, distancia: 20.0, centrado: true, calidad: 5, borde },
         Ajuste::Radial { angulo: 30.0, centro, centrado: true, calidad: 5, borde },
-        Ajuste::Lente { radio: 8.0, brillo: 40.0, borde },
+        Ajuste::Lente { radio: 8.0, brillo: 40.0, lados: 0, giro: 0.0, calidad: 10, borde },
         Ajuste::Zoom { cantidad: 80.0, centro, direccion: Direccion::Dentro, calidad: 5, borde },
     ]
 }
@@ -661,4 +663,33 @@ fn sentido_del_radial_y_del_zoom() {
         Ajuste::Zoom { cantidad: 60.0, centro, direccion, calidad: 5, borde }.aplicar(&mut c, &base, None);
         assert_eq!((luz(&c, 84, 50) > 3, luz(&c, 76, 50) > 3), (fuera, dentro), "{direccion:?}");
     }
+}
+
+#[test]
+fn forma_giro_y_calidad_de_la_lente() {
+    let (w, h) = (81, 81);
+    let mut pix = vec![[0, 0, 0, 255]; w * h];
+    pix[40 * w + 40] = BLANCO;
+    let base = Capa::desde_pixeles("p", w, h, &pix);
+    let lente =
+        |lados, giro, calidad| Ajuste::Lente { radio: 8.0, brillo: 0.0, lados, giro, calidad, borde: Borde::Extender };
+    // Un punto solo dibuja la forma del diafragma.
+    let forma = |lados, giro, calidad| {
+        let mut c = base.clone();
+        lente(lados, giro, calidad).aplicar(&mut c, &base, None);
+        move |dx: i32, dy: i32| c.px(40 + dx, 40 + dy)[0] > 0
+    };
+    let circulo = forma(0, 0.0, 10);
+    assert!(circulo(8, 0) && circulo(0, -8) && !circulo(7, 7));
+    let cuadrado = forma(4, 0.0, 10);
+    assert!(cuadrado(5, 5) && cuadrado(-5, -5) && !cuadrado(7, 0) && !cuadrado(0, 7));
+    let rombo = forma(4, 45.0, 10);
+    assert!(rombo(8, 0) && rombo(0, 8) && !rombo(5, 5));
+    let triangulo = forma(3, 0.0, 10);
+    assert!(triangulo(0, -8) && !triangulo(0, 6) && triangulo(6, 3));
+    let hexagono = forma(6, 0.0, 10);
+    assert!(hexagono(8, 0) && !hexagono(0, 8) && hexagono(0, 7));
+    let rayado = forma(0, 0.0, 3);
+    assert!((-8..=8).filter(|&y| rayado(0, y)).count() < 8);
+    assert!(distintos(&rayas(), lente(0, 0.0, 1), lente(0, 0.0, 10)) > 1000);
 }

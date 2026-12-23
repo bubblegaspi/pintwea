@@ -63,7 +63,7 @@ fn main() {
         Ajuste::Movimiento { angulo: 25.0, distancia: 100.0, centrado: true, calidad: 5, borde: Borde::Extender },
         Ajuste::Radial { angulo: 10.0, centro: c, centrado: true, calidad: 5, borde: Borde::Extender },
         Ajuste::Zoom { cantidad: 30.0, centro: c, direccion: Direccion::Fuera, calidad: 5, borde: Borde::Extender },
-        Ajuste::Lente { radio: 30.0, brillo: 30.0, borde: Borde::Extender },
+        Ajuste::Lente { radio: 30.0, brillo: 30.0, lados: 0, giro: 0.0, calidad: 10, borde: Borde::Extender },
         Ajuste::Superficie { radio: 10.0, umbral: 30.0 },
         Ajuste::Fragmentos { cantidad: 8.0, distancia: 20.0, giro: 0.0 },
         Ajuste::Mediana { radio: 10.0, percentil: 50.0 },

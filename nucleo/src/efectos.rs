@@ -5,6 +5,7 @@ use crate::filtros::{Borde, Direccion, Recorte};
 use crate::mezcla::{despremultiplicar, premultiplicar};
 use crate::{Area, Capa, NADA, Px};
 use rayon::prelude::*;
+use std::f32::consts::{PI, TAU};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 /// Capa entera lista para leer en cualquier punto. Lo de fuera lo decide `borde`.
@@ -24,14 +25,8 @@ impl Fuente {
     #[inline]
     fn px(&self, x: i32, y: i32) -> &[f32; 4] {
         if (x as u32) < self.w as u32 && (y as u32) < self.h as u32 {
-            &self.v[(y * self.w + x) as usize]
-        } else {
-            self.fuera(x, y)
+            return &self.v[(y * self.w + x) as usize];
         }
-    }
-
-    #[cold]
-    fn fuera(&self, x: i32, y: i32) -> &[f32; 4] {
         if self.borde == Borde::Transparente {
             return &[0.0; 4];
         }
@@ -46,8 +41,14 @@ impl Fuente {
         let (ix, iy) = (x.floor(), y.floor());
         let (fx, fy) = (x - ix, y - iy);
         let (ix, iy) = (ix as i32, iy as i32);
-        let (a, b) = (self.px(ix, iy), self.px(ix + 1, iy));
-        let (c, d) = (self.px(ix, iy + 1), self.px(ix + 1, iy + 1));
+        // Lejos del borde, que es lo comun, los cuatro vecinos se leen con una sola comprobacion.
+        let [a, b, c, d] = if (ix as u32) < (self.w - 1) as u32 && (iy as u32) < (self.h - 1) as u32 {
+            let (i, w) = ((iy * self.w + ix) as usize, self.w as usize);
+            let (arriba, abajo) = (&self.v[i..i + 2], &self.v[i + w..i + w + 2]);
+            [&arriba[0], &arriba[1], &abajo[0], &abajo[1]]
+        } else {
+            [self.px(ix, iy), self.px(ix + 1, iy), self.px(ix, iy + 1), self.px(ix + 1, iy + 1)]
+        };
         for i in 0..4 {
             t[i] += (a[i] * (1.0 - fx) + b[i] * fx) * (1.0 - fy) + (c[i] * (1.0 - fx) + d[i] * fx) * fy;
         }
@@ -204,7 +205,7 @@ pub fn zoom(
 pub fn fragmentos(c: &Capa, area: Area, cantidad: i32, distancia: f32, giro: f32, no: &AtomicBool) -> Recorte {
     let s = Fuente::nueva(c, Borde::Extender);
     let v: Vec<[f32; 2]> = (0..cantidad.max(1))
-        .map(|i| (giro.to_radians() + i as f32 / cantidad as f32 * std::f32::consts::TAU).sin_cos())
+        .map(|i| (giro.to_radians() + i as f32 / cantidad as f32 * TAU).sin_cos())
         .map(|(sn, cs)| [cs * distancia, -sn * distancia])
         .collect();
     calcular(area, no, |x, y| {
@@ -212,8 +213,45 @@ pub fn fragmentos(c: &Capa, area: Area, cantidad: i32, distancia: f32, giro: f32
     })
 }
 
-/// Desenfoque de lente: promedia un disco. Con `brillo` (0 a 100) las luces pesan mas y forman circulos.
-pub fn lente(c: &Capa, area: Area, radio: f32, brillo: f32, borde: Borde, no: &AtomicBool) -> Recorte {
+/// Primer y ultimo pixel que la forma del diafragma cubre en la fila `dy`, contando desde su centro.
+/// `r` llega hasta los vertices. Con `giro` 0 los poligonos tienen un lado abajo.
+fn tramo(r: f32, dy: i32, lados: u32, giro: f32) -> Option<(i32, i32)> {
+    let y = dy as f32;
+    if lados < 3 {
+        let v = r * r - y * y;
+        return (v >= 0.0).then(|| (-v.sqrt() as i32, v.sqrt() as i32));
+    }
+    let apotema = r * (PI / lados as f32).cos();
+    let (mut a, mut b) = (-r, r);
+    // Cada lado recorta la fila por la izquierda o por la derecha, segun hacia donde mire.
+    for i in 0..lados {
+        let (sn, cs) = ((giro - 90.0).to_radians() + i as f32 / lados as f32 * TAU).sin_cos();
+        let resto = apotema + sn * y;
+        if cs > 1e-4 {
+            b = b.min(resto / cs);
+        } else if cs < -1e-4 {
+            a = a.max(resto / cs);
+        } else if resto < 0.0 {
+            return None;
+        }
+    }
+    let (a, b) = ((a - 1e-3).ceil() as i32, (b + 1e-3).floor() as i32);
+    (a <= b).then_some((a, b))
+}
+
+/// Desenfoque de lente: promedia un disco o un poligono. Con `brillo` (0 a 100) las luces pesan mas
+/// y toman esa forma. Con `calidad` menor que 10 se saltan filas: mas rapido y rayado.
+pub fn lente(
+    c: &Capa,
+    area: Area,
+    radio: f32,
+    brillo: f32,
+    lados: u32,
+    giro: f32,
+    calidad: u32,
+    borde: Borde,
+    no: &AtomicBool,
+) -> Recorte {
     let g = 1.0 + brillo / 100.0 * 5.0;
     let m = radio.ceil() as i32;
     let zona = area.crecer(m + 1);
@@ -235,17 +273,19 @@ pub fn lente(c: &Capa, area: Area, radio: f32, brillo: f32, borde: Borde, no: &A
             fila[i + 1] = t.map(|v| v as f32);
         }
     });
-    let ancho: Vec<i32> = (-m..=m)
-        .map(|dy| ((radio + 0.3).powi(2) - (dy * dy) as f32).max(-1.0))
-        .map(|v| if v < 0.0 { -1 } else { v.sqrt() as i32 })
-        .collect();
-    let total: i32 = ancho.iter().map(|a| 2 * a + 1).filter(|v| *v > 0).sum();
+    let forma: Vec<_> =
+        (-m..=m).filter_map(|dy| tramo(radio + 0.3, dy, lados, giro).map(|(a, b)| (dy, a, b))).collect();
+    // Filas repartidas por igual a lo alto de la forma.
+    let n = ((forma.len() * calidad.clamp(1, 10) as usize + 5) / 10).max(2).min(forma.len());
+    let filas: Vec<_> = (0..n).map(|k| forma[(2 * k + 1) * forma.len() / (2 * n)]).collect();
+    let total: i32 = filas.iter().map(|(_, a, b)| b - a + 1).sum();
     calcular(area, no, |x, y| {
         let mut t = [0f32; 4];
-        for (j, &a) in ancho.iter().enumerate().filter(|a| *a.1 >= 0) {
-            let fila = (y - m + j as i32 - zona.y0) as usize * (w + 1);
-            let i = (x - zona.x0) as usize;
-            let (p, q) = (&acum[fila + i + a as usize + 1], &acum[fila + i - a as usize]);
+        let i = x - zona.x0;
+        for &(dy, a, b) in &filas {
+            // La forma se lee del reves para que las luces salgan derechas.
+            let fila = (y - dy - zona.y0) as usize * (w + 1);
+            let (p, q) = (&acum[fila + (i - a + 1) as usize], &acum[fila + (i - b) as usize]);
             (0..4).for_each(|k| t[k] += p[k] - q[k]);
         }
         let mut t = t.map(|v| v / total as f32);

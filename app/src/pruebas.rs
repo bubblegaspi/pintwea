@@ -729,9 +729,9 @@ fn dialogos_de_los_desenfoques() {
     for a in crate::ajustes::DESENFOQUES {
         orden(&mut t, Orden::Ajustar(a));
         assert_ne!(foto(&mut t), original, "{a:?}");
-        if matches!(a, Ajuste::Movimiento { .. }) {
-            captura(&mut t, "movimiento");
-        }
+        t.run_steps(3);
+        esperar_calculo(&mut t);
+        captura(&mut t, &format!("dialogo-{}", a.nombre()));
         t.get_by_label("Aplicar").click();
         t.run_steps(3);
         assert!(t.state().dialogo.is_none());
@@ -740,6 +740,40 @@ fn dialogos_de_los_desenfoques() {
         orden(&mut t, Orden::Deshacer);
         assert_eq!(foto(&mut t), original);
     }
+}
+
+/// Abre la lista que muestra `actual` y elige `opcion`.
+fn elegir(t: &mut Harness<App>, actual: &str, opcion: &str) {
+    t.get_by_role_and_label(eframe::egui::Role::ComboBox, actual).click();
+    t.run_steps(3);
+    captura(t, &format!("lista-{opcion}"));
+    t.get_by_label(opcion).click();
+    t.run_steps(3);
+    esperar_calculo(t);
+}
+
+#[test]
+fn opciones_de_los_desenfoques() {
+    let mut t = abrir(300, 200);
+    t.state_mut().op.diametro = 30.0;
+    arrastrar(&mut t, &[(5.0, 5.0), (290.0, 190.0)]);
+    let foto = |t: &mut Harness<App>| t.state_mut().p().doc.componer().pixeles();
+    orden(&mut t, Orden::Ajustar(crate::ajustes::DESENFOQUES[0]));
+    let antes = foto(&mut t);
+    elegir(&mut t, "Bordes", "Transparente");
+    assert_ne!(foto(&mut t), antes);
+    tecla(&mut t, Modifiers::NONE, Key::Escape);
+    orden(&mut t, Orden::Ajustar(crate::ajustes::DESENFOQUES[4]));
+    let antes = foto(&mut t);
+    elegir(&mut t, "Forma", "Hexágono");
+    assert_ne!(foto(&mut t), antes);
+    captura(&mut t, "lente-hexagono");
+    tecla(&mut t, Modifiers::NONE, Key::Escape);
+    orden(&mut t, Orden::Ajustar(crate::ajustes::DESENFOQUES[3]));
+    let antes = foto(&mut t);
+    elegir(&mut t, "Dirección", "Hacia dentro");
+    assert_ne!(foto(&mut t), antes);
+    captura(&mut t, "zoom-dentro");
 }
 
 #[test]
