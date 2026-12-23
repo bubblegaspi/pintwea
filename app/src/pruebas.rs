@@ -949,3 +949,30 @@ fn iman_al_mover_girar_y_estirar() {
         deshacer(&mut t);
     }
 }
+
+fn borde_de_la_rueda_suavizado() {
+    let mut t = abrir(300, 200);
+    let r = t.get_by_label("Rueda de color").rect();
+    captura(&mut t, "rueda");
+    let img = t.render().unwrap();
+    let ppp = t.ctx.pixels_per_point();
+    let fondo = img.get_pixel(((r.left() + 1.0) * ppp) as u32, ((r.top() + 1.0) * ppp) as u32).0;
+    let lejos = |p: [u8; 4]| (0..3).map(|i| p[i].abs_diff(fondo[i]) as u32).sum::<u32>();
+    // Cuanto cubre cada pixel del borde, mirando en direccion al centro desde afuera.
+    let c = r.center();
+    let mut parciales = 0;
+    for k in 0..24 {
+        let a = (k as f32 * 15.0 + 7.0).to_radians();
+        let en = |d: f32| {
+            let q = (c + vec2(a.cos(), -a.sin()) * d) * ppp;
+            lejos(img.get_pixel(q.x as u32, q.y as u32).0)
+        };
+        let radio = r.width() / 2.0 - 7.0;
+        let lleno = en(radio - 2.0);
+        assert!(lleno > 90, "{lleno}");
+        assert_eq!(en(radio + 2.0), 0, "halo fuera del borde");
+        parciales +=
+            (-10..=10).map(|i| en(radio + i as f32 * 0.1)).any(|v| v > lleno / 10 && v < lleno * 9 / 10) as u32;
+    }
+    assert!(parciales >= 18, "el borde sigue cortado: {parciales} de 24");
+}

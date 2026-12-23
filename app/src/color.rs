@@ -68,6 +68,9 @@ const PALETA: [u32; 64] = [
     0xC0C0C0, 0x606060, 0x7F3F3F, 0x7F593F, 0x7F743F, 0x6D7F3F, 0x527F3F, 0x3F7F47, 0x3F7F62, 0x3F7F7F, 0x3F647F, 0x3F497F, 0x503F7F, 0x6B3F7F, 0x7F3F76, 0x7F3F5B,
 ];
 
+/// Espacio alrededor de la rueda y el cuadro para la marca.
+const MARGEN: f32 = 7.0;
+
 fn c32(p: Px) -> Color32 {
     Color32::from_rgba_unmultiplied(p[0], p[1], p[2], p[3])
 }
@@ -108,10 +111,38 @@ fn punto(p: &egui::Painter, m: Pos2) {
     p.circle_stroke(m, 5.0, Stroke::new(1.5, Color32::WHITE));
 }
 
+/// La malla no tiene antialiasing propio: un anillo de `pluma` de ancho se desvanece en el borde.
+fn disco(c: Pos2, radio: f32, pluma: f32) -> Mesh {
+    // Multiplo de 6, para que caiga un vertice en cada color puro.
+    const N: u32 = 180;
+    const ANILLOS: u32 = 6;
+    let mut m = Mesh::default();
+    for j in 0..=ANILLOS + 1 {
+        for i in 0..=N {
+            let (h, s) = (i as f32 / N as f32, (j as f32 / ANILLOS as f32).min(1.0));
+            let (largo, color) = if j > ANILLOS {
+                (radio + pluma / 2.0, Color32::TRANSPARENT)
+            } else {
+                ((radio - pluma / 2.0) * s, Tono::c32(h, s, 1.0, 1.0))
+            };
+            m.colored_vertex(c + vec2((h * TAU).cos(), -(h * TAU).sin()) * largo, color);
+        }
+    }
+    for j in 0..=ANILLOS {
+        for i in 0..N {
+            let a = j * (N + 1) + i;
+            m.add_triangle(a, a + 1, a + N + 1);
+            m.add_triangle(a + 1, a + N + 2, a + N + 1);
+        }
+    }
+    m
+}
+
 /// El angulo es el tono y la distancia al centro la saturacion.
 fn rueda(ui: &mut egui::Ui, lado: f32, t: &mut Tono) {
     let (r, q) = arrastre(ui, vec2(lado, lado), "Rueda de color");
-    let (c, radio) = (r.center(), lado / 2.0 - 2.0);
+    // El margen es para que la marca entre entera en el borde.
+    let (c, radio) = (r.center(), lado / 2.0 - MARGEN);
     if let Some(q) = q {
         let d = q - c;
         if t.v == 0.0 {
@@ -123,36 +154,15 @@ fn rueda(ui: &mut egui::Ui, lado: f32, t: &mut Tono) {
             t.h = (-d.y).atan2(d.x).rem_euclid(TAU) / TAU;
         }
     }
-    const N: u32 = 72;
-    const ANILLOS: u32 = 6;
-    let en = |i: u32, j: u32| {
-        let (h, s) = (i as f32 / N as f32, j as f32 / ANILLOS as f32);
-        (c + vec2((h * TAU).cos(), -(h * TAU).sin()) * radio * s, Tono::c32(h, s, 1.0, 1.0))
-    };
-    let mut m = Mesh::default();
-    for j in 0..=ANILLOS {
-        for i in 0..=N {
-            let (p, c) = en(i, j);
-            m.colored_vertex(p, c);
-        }
-    }
-    for j in 0..ANILLOS {
-        for i in 0..N {
-            let a = j * (N + 1) + i;
-            m.add_triangle(a, a + 1, a + N + 1);
-            m.add_triangle(a + 1, a + N + 2, a + N + 1);
-        }
-    }
     let p = ui.painter();
-    p.add(Shape::mesh(m));
-    // Tapa los dientes del borde.
-    p.circle_stroke(c, radio, Stroke::new(1.5, ui.visuals().panel_fill));
+    p.add(Shape::mesh(disco(c, radio, 1.25 / p.pixels_per_point())));
     punto(p, c + vec2((t.h * TAU).cos(), -(t.h * TAU).sin()) * radio * t.s);
 }
 
 /// Saturacion en horizontal y brillo en vertical.
 fn cuadro(ui: &mut egui::Ui, lado: f32, t: &mut Tono) {
     let (r, q) = arrastre(ui, vec2(lado, lado), "Cuadro de color");
+    let r = r.shrink(MARGEN);
     if let Some(q) = q {
         t.s = ((q.x - r.left()) / r.width()).clamp(0.0, 1.0);
         t.v = 1.0 - ((q.y - r.top()) / r.height()).clamp(0.0, 1.0);
