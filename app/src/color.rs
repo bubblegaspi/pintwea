@@ -175,7 +175,7 @@ fn cuadro(ui: &mut egui::Ui, lado: f32, t: &mut Tono) {
 /// Titulo pequeno seguido de una linea.
 fn grupo(ui: &mut egui::Ui, nombre: &str) {
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(nombre).small().weak());
+        ui.label(egui::RichText::new(nombre).size(11.0).weak());
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
         ui.painter().hline(r.x_range(), r.center().y, ui.visuals().widgets.noninteractive.bg_stroke);
     });
@@ -265,7 +265,7 @@ pub struct EstadoColor {
     pub secundario: bool,
     cuadro: bool,
     /// Muestra tambien las barras y el codigo.
-    mas: bool,
+    pub mas: bool,
     hex: String,
     recientes: Vec<Px>,
 }
@@ -357,14 +357,14 @@ fn codigo(ui: &mut egui::Ui, t: &mut Tono, e: &mut EstadoColor) {
 pub fn panel(ui: &mut egui::Ui, a: &mut Tono, b: &mut Tono, e: &mut EstadoColor, cuadros: egui::TextureId) {
     let ancho = ui.available_width();
     // La rueda se achica si hace falta para que la paleta y los recientes entren sin desplazarse.
-    let debajo = 5.0 * celda_de(ancho) + 48.0;
+    let debajo = 5.0 * celda_de(ancho) + if e.mas { 270.0 } else { 48.0 };
     let lado = (ancho - COLUMNA - 6.0).min(ui.clip_rect().height() - debajo).clamp(110.0, 240.0);
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
             ui.set_width(COLUMNA);
             par(ui, a, b, e, cuadros);
             let cual = if e.secundario { "Secundario" } else { "Primario" };
-            ui.vertical_centered(|ui| ui.label(egui::RichText::new(cual).small().weak()));
+            ui.vertical_centered(|ui| ui.label(egui::RichText::new(cual).size(11.0).weak()));
             ui.add_space(4.0);
             let (texto, ayuda) = if e.mas {
                 ("Menos", "Ocultar las barras de color")

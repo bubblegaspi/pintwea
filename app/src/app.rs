@@ -1655,11 +1655,17 @@ impl eframe::App for App {
                 let interior = egui::Frame::new().inner_margin(egui::Margin { top: 6, ..Default::default() });
                 // Cada panel deja sitio para los de abajo, por mucho que se estire.
                 let alto = ui.available_height();
-                let color = Panel::top("p-color").frame(vacio).default_size(alto * 0.49).resizable(true);
-                color.size_range(80.0..=(alto - 230.0).max(80.0)).show(ui, |ui| self.panel_color(ui));
+                // Con «Más» necesita mas sitio. Cada modo recuerda el alto que se le dio.
+                let (id, inicial) = if self.color.mas {
+                    ("p-color-mas", (alto - 245.0).min(560.0))
+                } else {
+                    ("p-color", (alto * 0.49).min(360.0))
+                };
+                let color = Panel::top(id).frame(vacio).default_size(inicial).resizable(true);
+                color.size_range(80.0..=(alto - 245.0).max(80.0)).show(ui, |ui| self.panel_color(ui));
                 let alto = ui.available_height();
                 let capas = Panel::top("p-capas").frame(interior).default_size(alto * 0.6).resizable(true);
-                capas.size_range(130.0..=(alto - 80.0).max(130.0)).show(ui, |ui| self.panel_capas(ui));
+                capas.size_range(150.0..=(alto - 80.0).max(150.0)).show(ui, |ui| self.panel_capas(ui));
                 egui::CentralPanel::default().frame(interior).show(ui, |ui| self.panel_historial(ui));
             },
         );

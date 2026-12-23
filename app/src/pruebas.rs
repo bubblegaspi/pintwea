@@ -862,6 +862,7 @@ fn se_reajusta_con_la_ventana_hasta_que_se_cambia_el_zoom() {
     assert_eq!(zoom(&mut t), 0.4);
 }
 
+#[test]
 fn iman_al_mover_girar_y_estirar() {
     let mut t = abrir(400, 300);
     t.state_mut().herramienta = H::Mover;
@@ -957,6 +958,7 @@ fn iman_al_mover_girar_y_estirar() {
     }
 }
 
+#[test]
 fn borde_de_la_rueda_suavizado() {
     let mut t = abrir(300, 200);
     let r = t.get_by_label("Rueda de color").rect();
@@ -1101,4 +1103,18 @@ fn vista_compacta_y_ampliada() {
     t.state_mut().primario.h = 0.6;
     t.state_mut().primario.poner([90, 90, 90, 255]);
     assert_eq!(t.state().primario.h, 0.6);
+}
+
+#[test]
+fn el_panel_de_color_crece_con_mas() {
+    let mut t = abrir(300, 200);
+    let capas = |t: &Harness<App>| t.get_by_label("Mezcla").rect().top();
+    let antes = capas(&t);
+    t.get_by_label("Más").click();
+    t.run_steps(4);
+    assert!(capas(&t) > antes + 40.0);
+    captura(&mut t, "color-mas");
+    t.get_by_label("Menos").click();
+    t.run_steps(4);
+    assert_eq!(capas(&t), antes);
 }
