@@ -1,0 +1,46 @@
+name: CI
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  pruebas:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      # mesa-vulkan-drivers trae lavapipe, para dibujar la ventana sin tarjeta grafica.
+      - run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev mesa-vulkan-drivers
+      - run: cargo fmt --check
+      - run: cargo clippy --release --all-targets -- -D warnings
+      - run: cargo test --release --no-fail-fast
+  publicar:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: pruebas
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev
+      - run: cargo build --release
+      - name: Empaquetar y publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          d=lienzo-${GITHUB_REF_NAME}-linux-x86_64
+          mkdir -p $d/recursos
+          strip target/release/lienzo
+          cp target/release/lienzo README.md LICENSE $d/
+          cp recursos/icono.svg recursos/lienzo.desktop recursos/instalar.sh $d/recursos/
+          tar czf $d.tar.gz $d
+          gh release create "$GITHUB_REF_NAME" $d.tar.gz --generate-notes
