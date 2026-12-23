@@ -1118,3 +1118,168 @@ fn el_panel_de_color_crece_con_mas() {
     t.run_steps(4);
     assert_eq!(capas(&t), antes);
 }
+
+fn nueva<'a>(t: &'a Harness<App>) -> &'a crate::nueva::Nueva {
+    match &t.state().dialogo {
+        Some(Dialogo::Nuevo(n)) => n,
+        _ => panic!("no esta el dialogo de imagen nueva"),
+    }
+}
+
+/// Reemplaza el texto del campo y sigue en el.
+fn escribir(t: &mut Harness<App>, campo: &str, texto: &str) {
+    t.get_by_label(campo).click();
+    t.run_steps(2);
+    tecla(t, Modifiers::COMMAND, Key::A);
+    t.event(Event::Text(texto.into()));
+    t.run_steps(2);
+}
+
+fn elegir(t: &mut Harness<App>, lista: &str, opcion: &str) {
+    t.get_by_label(lista).click();
+    t.run_steps(3);
+    // El panel de color tiene nombres parecidos: vale la opcion que esta sobre el dialogo.
+    t.get_all_by_label_contains(opcion).find(|n| n.rect().right() < 980.0).unwrap().click();
+    t.run_steps(3);
+}
+
+#[test]
+fn imagen_nueva_con_teclado() {
+    let mut t = abrir(300, 200);
+    tecla(&mut t, Modifiers::COMMAND, Key::N);
+    t.run_steps(3);
+    captura(&mut t, "nueva");
+    // El foco empieza en el ancho con todo seleccionado; Tab pasa al alto y Enter crea.
+    t.event(Event::Text("640".into()));
+    t.run_steps(2);
+    tecla(&mut t, Modifiers::NONE, Key::Tab);
+    t.event(Event::Text("480".into()));
+    t.run_steps(2);
+    assert_eq!(nueva(&t).m.px, [640, 480]);
+    tecla(&mut t, Modifiers::NONE, Key::Enter);
+    assert!(t.state().dialogo.is_none());
+    let d = &t.state_mut().p().doc;
+    assert_eq!((d.w, d.h, d.ppp), (640, 480, 96.0));
+    // Se abre con lo ultimo que se uso, y Esc cancela.
+    orden(&mut t, Orden::Nuevo);
+    assert_eq!(nueva(&t).m.px, [640, 480]);
+    let n = t.state().pestanas.len();
+    tecla(&mut t, Modifiers::NONE, Key::Escape);
+    assert!(t.state().dialogo.is_none());
+    assert_eq!(t.state().pestanas.len(), n);
+}
+
+#[test]
+fn imagen_nueva_unidades_y_resolucion() {
+    let mut t = abrir(300, 200);
+    orden(&mut t, Orden::Nuevo);
+    // 25,4 cm a 96 ppp son 960 px.
+    escribir(&mut t, "Ancho impreso", "25,4");
+    assert_eq!(nueva(&t).m.px, [960, 720]);
+    escribir(&mut t, "Alto impreso", "12.7");
+    assert_eq!(nueva(&t).m.px, [960, 480]);
+    // La resolucion conserva el tamano de impresion, tambien escribiendo cifra a cifra.
+    escribir(&mut t, "Valor de resolución", "300");
+    assert_eq!(nueva(&t).m.px, [3000, 1500]);
+    escribir(&mut t, "Valor de resolución", "96");
+    assert_eq!(nueva(&t).m.px, [960, 480]);
+    elegir(&mut t, "Unidad de impresión", "pulgadas");
+    escribir(&mut t, "Ancho impreso", "2");
+    assert_eq!(nueva(&t).m.px[0], 192);
+    elegir(&mut t, "Unidad de resolución", "píxeles/cm");
+    assert_eq!((nueva(&t).m.px[0], nueva(&t).m.ppp), (192, 96.0), "cambiar de unidad no cambia nada");
+    escribir(&mut t, "Valor de resolución", "100");
+    assert_eq!((nueva(&t).m.ppp, nueva(&t).m.px[0]), (254.0, 508));
+    // Pasar por los campos sin escribir no cambia nada.
+    let antes = nueva(&t).m;
+    t.get_by_label("Valor de resolución").click();
+    t.run_steps(2);
+    for _ in 0..6 {
+        tecla(&mut t, Modifiers::NONE, Key::Tab);
+    }
+    assert_eq!(nueva(&t).m, antes);
+}
+
+#[test]
+fn imagen_nueva_proporcion_predefinidos_y_girar() {
+    let mut t = abrir(300, 200);
+    t.state_mut().copiado = Some((790, 493, vec![ROJO; 790 * 493]));
+    orden(&mut t, Orden::Nuevo);
+    assert_eq!(nueva(&t).m.px, [790, 493], "empieza con lo copiado");
+    elegir(&mut t, "Tamaño predefinido", "Full HD");
+    assert_eq!(nueva(&t).m.px, [1920, 1080]);
+    t.get_by_label("Mantener proporción").click();
+    t.run_steps(2);
+    escribir(&mut t, "Ancho en píxeles", "1280");
+    assert_eq!(nueva(&t).m.px, [1280, 720]);
+    escribir(&mut t, "Alto en píxeles", "1080");
+    assert_eq!(nueva(&t).m.px, [1920, 1080]);
+    t.get_by_label("Ancho ↔ Alto").click();
+    t.run_steps(2);
+    assert_eq!(nueva(&t).m.px, [1080, 1920]);
+    escribir(&mut t, "Ancho en píxeles", "90");
+    assert_eq!(nueva(&t).m.px, [90, 160]);
+    // Con la proporcion fija, el otro lado tampoco pasa del tope.
+    escribir(&mut t, "Ancho en píxeles", "99999");
+    assert_eq!(nueva(&t).m.px, [9216, 16384]);
+    t.get_by_label("Mantener proporción").click();
+    t.run_steps(2);
+    for (opcion, px) in [
+        ("A4", [794, 1123]),
+        ("Carta", [816, 1056]),
+        ("Cuadrado", [1080, 1080]),
+        ("Tamaño del portapapeles", [790, 493]),
+        ("Igual que la imagen actual", [300, 200]),
+        ("4K", [3840, 2160]),
+    ] {
+        elegir(&mut t, "Tamaño predefinido", opcion);
+        assert_eq!(nueva(&t).m.px, px, "{opcion}");
+    }
+    // Esc con la lista abierta solo cierra la lista.
+    t.get_by_label("Tamaño predefinido").click();
+    t.run_steps(3);
+    captura(&mut t, "nueva-lista");
+    tecla(&mut t, Modifiers::NONE, Key::Escape);
+    assert_eq!(nueva(&t).m.px, [3840, 2160]);
+    // El papel enorme se limita y se avisa.
+    escribir(&mut t, "Ancho impreso", "900");
+    assert_eq!(nueva(&t).m.px[0], 16384);
+    captura(&mut t, "nueva-aviso");
+    t.get_by_label_contains("Se limitó");
+}
+
+#[test]
+fn imagen_nueva_fondos() {
+    let mut t = abrir(300, 200);
+    t.state_mut().secundario.poner(ROJO);
+    for (fondo, color) in [("Transparente", [0; 4]), ("Color secundario", ROJO), ("Blanco", BLANCO)] {
+        orden(&mut t, Orden::Nuevo);
+        elegir(&mut t, "Color de fondo", fondo);
+        if fondo == "Color secundario" {
+            captura(&mut t, "nueva-secundario");
+        }
+        t.get_by_label("Crear").click();
+        t.run_steps(3);
+        assert_eq!(px(&t, 5, 5), color, "{fondo}");
+    }
+}
+
+#[test]
+fn imagen_nueva_portapapeles_que_llega_tarde() {
+    let mut t = abrir(300, 200);
+    let llega = |t: &mut Harness<App>, px| {
+        let Some(Dialogo::Nuevo(n)) = &mut t.state_mut().dialogo else { panic!() };
+        n.simular_portapapeles(px);
+        t.run_steps(3);
+    };
+    orden(&mut t, Orden::Nuevo);
+    llega(&mut t, [800, 600]);
+    assert_eq!(nueva(&t).m.px, [800, 600]);
+    // El ancho sigue seleccionado entero: escribir lo reemplaza.
+    t.event(Event::Text("50".into()));
+    t.run_steps(2);
+    assert_eq!(nueva(&t).m.px, [50, 600]);
+    // Lo que ya se escribio no se pisa.
+    llega(&mut t, [40, 40]);
+    assert_eq!(nueva(&t).m.px, [50, 600]);
+}

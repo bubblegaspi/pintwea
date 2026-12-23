@@ -3,6 +3,7 @@ use crate::ajustes;
 use crate::color::{self, Tono};
 use crate::herramientas::{Herramienta, Opciones};
 use crate::iconos;
+use crate::nueva::Nueva;
 use crate::pestana::{Entorno, Pestana};
 use crate::traer::{self, Traida};
 use crate::vista::Texturas;
@@ -18,7 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
-const ACENTO: Color32 = Color32::from_rgb(0, 103, 192);
+pub(crate) const ACENTO: Color32 = Color32::from_rgb(0, 103, 192);
 const EXTENSIONES: [&str; 7] = ["png", "jpg", "jpeg", "ora", "webp", "bmp", "gif"];
 
 /// Resultados que llegan de los hilos de archivos, para no congelar la ventana.
@@ -46,7 +47,7 @@ enum Mensaje {
 }
 
 pub enum Dialogo {
-    Nuevo { w: usize, h: usize, transparente: bool },
+    Nuevo(Box<Nueva>),
     Redimensionar { w: usize, h: usize, proporcion: bool, suave: bool },
     Lienzo { w: usize, h: usize, ancla: (i32, i32) },
     Ajuste { ajuste: Ajuste, base: Capa, pendiente: bool },
@@ -580,7 +581,11 @@ impl App {
         let (w, h) = (self.p().doc.w, self.p().doc.h);
         let color = self.primario.px();
         match o {
-            Orden::Nuevo => self.dialogo = Some(Dialogo::Nuevo { w: 1280, h: 720, transparente: false }),
+            Orden::Nuevo => {
+                let copiado = self.copiado.as_ref().map(|c| [c.0, c.1]);
+                let n = Nueva::abrir(ctx, &self.pestanas[self.actual].doc, copiado);
+                self.dialogo = Some(Dialogo::Nuevo(n.into()));
+            }
             Orden::Abrir => self.dialogo_abrir(ctx, false),
             Orden::Guardar => self.guardar(ctx, false),
             Orden::GuardarComo => self.guardar(ctx, true),
@@ -1397,19 +1402,7 @@ impl App {
                 .changed()
         };
         match d {
-            Dialogo::Nuevo { w, h, transparente } => {
-                ui.heading("Imagen nueva");
-                medidas(ui, |ui| lado(ui, w, "Ancho"), |ui| lado(ui, h, "Alto"));
-                ui.horizontal_wrapped(|ui| {
-                    for (a, b) in [(1280, 720), (1920, 1080), (1080, 1080), (2480, 3508), (64, 64)] {
-                        if ui.small_button(format!("{a}×{b}")).clicked() {
-                            (*w, *h) = (a, b);
-                        }
-                    }
-                });
-                ui.checkbox(transparente, "Fondo transparente");
-                botones(ui, "Crear")
-            }
+            Dialogo::Nuevo(n) => n.cuerpo(ui, self.secundario.px()),
             Dialogo::Redimensionar { w, h, proporcion, suave } => {
                 let (w0, h0) = (self.p().doc.w as f32, self.p().doc.h as f32);
                 ui.heading("Cambiar tamaño de la imagen");
@@ -1565,8 +1558,9 @@ impl App {
 
     fn aceptar(&mut self, ctx: &egui::Context, d: Dialogo) {
         match d {
-            Dialogo::Nuevo { w, h, transparente } => {
-                self.agregar("Sin título".into(), None, Documento::nuevo(w, h, (!transparente).then_some([255; 4])));
+            Dialogo::Nuevo(n) => {
+                let doc = n.crear(ctx, self.secundario.px());
+                self.agregar("Sin título".into(), None, doc);
             }
             Dialogo::Redimensionar { w, h, suave, .. } => {
                 self.p().editar("Cambiar tamaño", |d| (w, h) != (d.w, d.h) && hecho(d.redimensionar(w, h, suave)))
@@ -1707,7 +1701,7 @@ impl eframe::App for App {
 }
 
 #[derive(Clone, Copy)]
-enum Fin {
+pub(crate) enum Fin {
     Seguir,
     Cancelar,
     Aceptar,
