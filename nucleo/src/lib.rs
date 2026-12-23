@@ -9,6 +9,7 @@ pub mod fallos;
 pub mod figuras;
 pub mod filtros;
 pub mod flotante;
+pub mod formas;
 pub mod historial;
 pub mod iman;
 pub mod mascara;
