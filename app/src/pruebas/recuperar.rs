@@ -232,7 +232,7 @@ fn dos_ventanas_no_se_molestan() {
 fn mas_tarde_conserva_y_descartar_borra() {
     let d = Temporal::nuevo("tarde");
     dejar_copia(&d, "uno");
-    dejar_copia(&d, "dos");
+    dejar_copia_junto(&d, "dos");
     let mut t = sesion(&d, rapido());
     esperar(&mut t, ofrece);
     t.run_steps(3);
