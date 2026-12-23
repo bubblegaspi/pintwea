@@ -4,6 +4,7 @@
 pub mod archivo;
 pub mod capa;
 pub mod documento;
+pub mod efectos;
 pub mod figuras;
 pub mod filtros;
 pub mod flotante;

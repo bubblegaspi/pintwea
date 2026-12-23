@@ -343,3 +343,104 @@ fn seleccion_compartida_no_se_copia() {
     let e = d.clone();
     assert!(Arc::ptr_eq(d.seleccion.as_ref().unwrap(), e.seleccion.as_ref().unwrap()));
 }
+
+fn vecinales() -> Vec<Ajuste> {
+    let centro = [20.0, -10.0];
+    vec![
+        Ajuste::Movimiento { angulo: 30.0, distancia: 15.0, centrado: true },
+        Ajuste::Radial { angulo: 40.0, centro },
+        Ajuste::Zoom { cantidad: 60.0, centro },
+        Ajuste::Lente { radio: 6.0, brillo: 0.0 },
+        Ajuste::Lente { radio: 6.0, brillo: 80.0 },
+        Ajuste::Superficie { radio: 5.0, umbral: 30.0 },
+        Ajuste::Fragmentos { cantidad: 5.0, distancia: 9.0, giro: 20.0 },
+        Ajuste::Mediana { radio: 5.0, percentil: 50.0 },
+        Ajuste::ReducirRuido { radio: 5.0, fuerza: 80.0 },
+    ]
+}
+
+#[test]
+fn desenfoques_no_tocan_un_color_liso_ni_salen_de_la_seleccion() {
+    let liso = [40, 90, 200, 255];
+    let d = Documento::nuevo(130, 90, Some(liso));
+    let mut con_ruido = d.capa().clone();
+    Ajuste::Ruido { intensidad: 60.0, saturacion: 100.0, cobertura: 100.0, semilla: 3 }.aplicar(
+        &mut con_ruido,
+        d.capa(),
+        None,
+    );
+    let m = Mascara::rect(130, 90, Area::new(20, 20, 100, 70));
+    for a in vecinales() {
+        let mut c = d.capa().clone();
+        a.aplicar(&mut c, d.capa(), None);
+        let peor = c.pixeles().iter().flat_map(|p| (0..4).map(|i| p[i].abs_diff(liso[i]))).max().unwrap();
+        assert!(peor <= 1, "{a:?} cambia un color liso en {peor}");
+        a.aplicar(&mut c, &con_ruido, Some(&m));
+        assert_eq!(c.px(5, 5), con_ruido.px(5, 5), "{a:?}");
+        let n = (20..100).filter(|&x| c.px(x, 40) != con_ruido.px(x, 40)).count();
+        assert!(n > 60, "{a:?} casi no hizo nada: {n}");
+        // Transparente sigue transparente.
+        let vacia = Capa::nueva("v", 130, 90);
+        a.aplicar(&mut c, &vacia, None);
+        assert!(c.pixeles().iter().all(|p| *p == NADA), "{a:?}");
+    }
+}
+
+#[test]
+fn cada_desenfoque_hace_lo_suyo() {
+    // Un punto blanco sobre negro muestra la forma del desenfoque.
+    let (w, h) = (101, 101);
+    let mut pix = vec![[0, 0, 0, 255]; w * h];
+    pix[50 * w + 50] = BLANCO;
+    pix[50 * w + 80] = BLANCO;
+    let base = Capa::desde_pixeles("p", w, h, &pix);
+    let mut c = base.clone();
+    let luz = |c: &Capa, x, y| c.px(x, y)[0];
+    Ajuste::Movimiento { angulo: 0.0, distancia: 10.0, centrado: true }.aplicar(&mut c, &base, None);
+    assert!(luz(&c, 46, 50) > 10 && luz(&c, 54, 50) > 10 && luz(&c, 50, 52) == 0);
+    Ajuste::Movimiento { angulo: 90.0, distancia: 10.0, centrado: false }.aplicar(&mut c, &base, None);
+    assert!(luz(&c, 50, 55) > 10 && luz(&c, 50, 45) == 0, "sin centrar va hacia un solo lado");
+    Ajuste::Radial { angulo: 20.0, centro: [0.0, 0.0] }.aplicar(&mut c, &base, None);
+    assert_eq!(luz(&c, 50, 50), 255, "el centro no se mueve");
+    assert!(luz(&c, 80, 53) > 5 && luz(&c, 77, 50) == 0, "gira sin acercarse");
+    Ajuste::Zoom { cantidad: 50.0, centro: [0.0, 0.0] }.aplicar(&mut c, &base, None);
+    assert!(luz(&c, 85, 50) > 5 && luz(&c, 80, 54) == 0, "se estira desde el centro");
+    Ajuste::Lente { radio: 5.0, brillo: 0.0 }.aplicar(&mut c, &base, None);
+    let suma: u32 = c.extraer(Area::new(40, 40, 61, 61)).iter().map(|p| p[0] as u32).sum();
+    assert!((200..=310).contains(&suma) && luz(&c, 50, 45) == luz(&c, 50, 50) && luz(&c, 54, 54) == 0, "{suma}");
+    // La mediana borra el punto suelto y conserva los bordes.
+    Ajuste::Mediana { radio: 2.0, percentil: 50.0 }.aplicar(&mut c, &base, None);
+    assert_eq!(luz(&c, 50, 50), 0);
+    Ajuste::Mediana { radio: 2.0, percentil: 100.0 }.aplicar(&mut c, &base, None);
+    assert_eq!((luz(&c, 48, 52), luz(&c, 47, 50)), (255, 0));
+    let mut d = Documento::nuevo(100, 40, Some([20, 20, 20, 255]));
+    figuras::rellenar(d.capa_mut(), &Mascara::rect(100, 40, Area::new(50, 0, 100, 40)), None, [220, 220, 220, 255]);
+    let base = d.capa().clone();
+    Ajuste::Superficie { radio: 8.0, umbral: 15.0 }.aplicar(&mut c, &base, None);
+    assert_eq!((luz(&c, 49, 20), luz(&c, 50, 20)), (20, 220), "respeta el borde");
+}
+
+#[test]
+fn ruido_segun_sus_opciones() {
+    let d = Documento::nuevo(200, 200, Some([128, 128, 128, 255]));
+    let con = |intensidad, saturacion, cobertura, semilla| {
+        let mut c = d.capa().clone();
+        Ajuste::Ruido { intensidad, saturacion, cobertura, semilla }.aplicar(&mut c, d.capa(), None);
+        c.pixeles()
+    };
+    let gris = con(40.0, 0.0, 100.0, 1);
+    assert!(gris.iter().all(|p| p[0] == p[1] && p[1] == p[2]));
+    let media = gris.iter().map(|p| p[0] as f64).sum::<f64>() / 40000.0;
+    assert!((media - 128.0).abs() < 1.0, "{media}");
+    assert!(con(40.0, 100.0, 100.0, 1).iter().any(|p| p[0].abs_diff(p[1]) > 20));
+    let tocados = con(80.0, 0.0, 25.0, 1).iter().filter(|p| p[0] != 128).count() as f64 / 40000.0;
+    assert!((tocados - 0.25).abs() < 0.03, "{tocados}");
+    assert_eq!(con(40.0, 50.0, 100.0, 7), con(40.0, 50.0, 100.0, 7));
+    assert_ne!(con(40.0, 50.0, 100.0, 7), con(40.0, 50.0, 100.0, 8));
+    // Reducir el ruido deja la imagen mas pareja.
+    let sucio = Capa::desde_pixeles("s", 200, 200, &gris);
+    let mut limpio = sucio.clone();
+    Ajuste::ReducirRuido { radio: 3.0, fuerza: 100.0 }.aplicar(&mut limpio, &sucio, None);
+    let desvio = |v: &[Px]| v.iter().map(|p| (p[0] as f64 - 128.0).powi(2)).sum::<f64>().sqrt();
+    assert!(desvio(&limpio.pixeles()) < desvio(&gris) * 0.5);
+}

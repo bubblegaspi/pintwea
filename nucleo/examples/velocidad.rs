@@ -58,6 +58,20 @@ fn main() {
             Ajuste::Desenfoque { radio }.aplicar(d.capa_mut(), &base, None)
         });
     }
+    let c = [0.0, 0.0];
+    for a in [
+        Ajuste::Movimiento { angulo: 25.0, distancia: 100.0, centrado: true },
+        Ajuste::Radial { angulo: 10.0, centro: c },
+        Ajuste::Zoom { cantidad: 30.0, centro: c },
+        Ajuste::Lente { radio: 30.0, brillo: 30.0 },
+        Ajuste::Superficie { radio: 10.0, umbral: 30.0 },
+        Ajuste::Fragmentos { cantidad: 8.0, distancia: 20.0, giro: 0.0 },
+        Ajuste::Mediana { radio: 10.0, percentil: 50.0 },
+        Ajuste::Ruido { intensidad: 30.0, saturacion: 50.0, cobertura: 100.0, semilla: 1 },
+        Ajuste::ReducirRuido { radio: 10.0, fuerza: 50.0 },
+    ] {
+        medir(a.nombre(), 1, || a.aplicar(d.capa_mut(), &base, None));
+    }
     medir("brillo y contraste", 5, || {
         Ajuste::BrilloContraste { brillo: 9.0, contraste: 9.0 }.aplicar(d.capa_mut(), &base, None)
     });

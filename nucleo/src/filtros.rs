@@ -1,6 +1,8 @@
+use crate::efectos;
 use crate::mezcla::{despremultiplicar, premultiplicar};
 use crate::{Area, Capa, Mascara, NADA, Px};
 use rayon::prelude::*;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 /// Desenfoque gaussiano (tres pasadas de caja, tarda lo mismo con cualquier radio).
 /// Los bordes repiten el ultimo pixel.
@@ -91,6 +93,49 @@ pub enum Ajuste {
         radio: f32,
         cantidad: f32,
     },
+    /// Angulo en grados.
+    Movimiento {
+        angulo: f32,
+        distancia: f32,
+        centrado: bool,
+    },
+    /// Los centros van de -100 a 100 desde el medio de la imagen.
+    Radial {
+        angulo: f32,
+        centro: [f32; 2],
+    },
+    Zoom {
+        cantidad: f32,
+        centro: [f32; 2],
+    },
+    Lente {
+        radio: f32,
+        brillo: f32,
+    },
+    Superficie {
+        radio: f32,
+        umbral: f32,
+    },
+    Fragmentos {
+        cantidad: f32,
+        distancia: f32,
+        giro: f32,
+    },
+    Mediana {
+        radio: f32,
+        percentil: f32,
+    },
+    /// Todo de 0 a 100.
+    Ruido {
+        intensidad: f32,
+        saturacion: f32,
+        cobertura: f32,
+        semilla: u32,
+    },
+    ReducirRuido {
+        radio: f32,
+        fuerza: f32,
+    },
     Pixelar {
         lado: i32,
     },
@@ -115,6 +160,15 @@ impl Ajuste {
         match self {
             Ajuste::Desenfoque { .. } => "Desenfoque gaussiano",
             Ajuste::Enfocar { .. } => "Enfocar",
+            Ajuste::Movimiento { .. } => "Desenfoque de movimiento",
+            Ajuste::Radial { .. } => "Desenfoque radial",
+            Ajuste::Zoom { .. } => "Desenfoque de zoom",
+            Ajuste::Lente { .. } => "Desenfoque de lente",
+            Ajuste::Superficie { .. } => "Desenfoque de superficie",
+            Ajuste::Fragmentos { .. } => "Fragmentos",
+            Ajuste::Mediana { .. } => "Mediana",
+            Ajuste::Ruido { .. } => "Agregar ruido",
+            Ajuste::ReducirRuido { .. } => "Reducir ruido",
             Ajuste::Pixelar { .. } => "Pixelar",
             Ajuste::BrilloContraste { .. } => "Brillo y contraste",
             Ajuste::TonoSaturacion { .. } => "Tono y saturación",
@@ -126,6 +180,11 @@ impl Ajuste {
 
     /// Escribe en `capa` el resultado de aplicar el ajuste a `base`.
     pub fn aplicar(&self, capa: &mut Capa, base: &Capa, sel: Option<&Mascara>) {
+        self.aplicar_cancelable(capa, base, sel, &AtomicBool::new(false));
+    }
+
+    /// Si `no` pasa a `true` termina cuanto antes y el resultado no sirve.
+    pub fn aplicar_cancelable(&self, capa: &mut Capa, base: &Capa, sel: Option<&Mascara>, no: &AtomicBool) {
         capa.bloques.clone_from(&base.bloques);
         let area = match sel {
             Some(s) => match s.caja() {
@@ -157,6 +216,42 @@ impl Ajuste {
                     let c = |i: usize| u8_(p[i] as f32 + (p[i] as f32 - b[i] as f32) * k);
                     if p[3] == 0 || b[3] == 0 { p } else { [c(0), c(1), c(2), p[3]] }
                 });
+            }
+            Ajuste::Ruido { intensidad, saturacion, cobertura, semilla } => {
+                capa.aplicar(base, area, sel, |x, y, p| {
+                    efectos::ruido(x, y, p, intensidad, saturacion, cobertura, semilla)
+                });
+            }
+            Ajuste::Movimiento { .. }
+            | Ajuste::Radial { .. }
+            | Ajuste::Zoom { .. }
+            | Ajuste::Lente { .. }
+            | Ajuste::Superficie { .. }
+            | Ajuste::Fragmentos { .. }
+            | Ajuste::Mediana { .. }
+            | Ajuste::ReducirRuido { .. } => {
+                let area = area.cortar(base.area());
+                let entero = |v: f32| v.round() as i32;
+                let r = match *self {
+                    Ajuste::Movimiento { angulo, distancia, centrado } => {
+                        efectos::movimiento(base, area, angulo, distancia, centrado, no)
+                    }
+                    Ajuste::Radial { angulo, centro } => efectos::radial(base, area, angulo, centro, no),
+                    Ajuste::Zoom { cantidad, centro } => efectos::zoom(base, area, cantidad, centro, no),
+                    Ajuste::Lente { radio, brillo } => efectos::lente(base, area, radio, brillo, no),
+                    Ajuste::Superficie { radio, umbral } => efectos::superficie(base, area, entero(radio), umbral, no),
+                    Ajuste::Fragmentos { cantidad, distancia, giro } => {
+                        efectos::fragmentos(base, area, entero(cantidad), distancia, giro, no)
+                    }
+                    Ajuste::Mediana { radio, percentil } => efectos::mediana(base, area, entero(radio), percentil, no),
+                    Ajuste::ReducirRuido { radio, fuerza } => {
+                        efectos::reducir_ruido(base, area, entero(radio), fuerza, no)
+                    }
+                    _ => unreachable!(),
+                };
+                if !no.load(Relaxed) {
+                    capa.aplicar(base, area, sel, |x, y, _| r.en(x, y));
+                }
             }
             Ajuste::Pixelar { lado } => {
                 let lado = lado.max(1);
