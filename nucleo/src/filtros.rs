@@ -1,5 +1,6 @@
 use crate::efectos;
 use crate::mezcla::{despremultiplicar, premultiplicar};
+use crate::tonos::{self, Curvas, Niveles};
 use crate::{Area, Capa, Mascara, NADA, Px};
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -230,6 +231,8 @@ pub enum Ajuste {
     Invertir,
     Grises,
     Sepia,
+    Curvas(Curvas),
+    Niveles(Niveles),
 }
 
 impl Ajuste {
@@ -252,6 +255,8 @@ impl Ajuste {
             Ajuste::Invertir => "Invertir colores",
             Ajuste::Grises => "Blanco y negro",
             Ajuste::Sepia => "Sepia",
+            Ajuste::Curvas(_) => "Curvas",
+            Ajuste::Niveles(_) => "Niveles",
         }
     }
 
@@ -385,6 +390,8 @@ impl Ajuste {
                     color(&|c| [gris(c) * 1.07, gris(c) * 0.87, gris(c) * 0.68], p)
                 });
             }
+            Ajuste::Curvas(c) => tonos::aplicar(capa, base, area, sel, &c.tablas()),
+            Ajuste::Niveles(n) => tonos::aplicar(capa, base, area, sel, &n.tablas()),
         }
     }
 }
