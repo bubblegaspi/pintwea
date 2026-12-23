@@ -1,0 +1,23 @@
+//! Nucleo de dibujo de Lienzo: capas, seleccion, pinceles, filtros, historial y archivos.
+//! No sabe nada de la interfaz.
+
+pub mod archivo;
+pub mod capa;
+pub mod documento;
+pub mod figuras;
+pub mod filtros;
+pub mod flotante;
+pub mod historial;
+pub mod mascara;
+pub mod mezcla;
+pub mod trazo;
+
+pub use capa::{Area, Bloque, Capa, LADO};
+pub use documento::Documento;
+pub use historial::Historial;
+pub use mascara::{Combinar, Mascara};
+pub use mezcla::Mezcla;
+
+/// RGBA de 8 bits, alfa sin premultiplicar.
+pub type Px = [u8; 4];
+pub const NADA: Px = [0; 4];

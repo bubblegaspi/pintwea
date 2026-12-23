@@ -1,0 +1,1406 @@
+//! Ventana: menus, barra de opciones, paneles, dialogos y archivos.
+use crate::color::{self, Tono};
+use crate::herramientas::{Herramienta, Opciones};
+use crate::iconos;
+use crate::pestana::{Entorno, Pestana};
+use crate::vista::Texturas;
+use eframe::egui::{self, Align, Color32, ColorImage, Key, KeyboardShortcut as Atajo, Layout, Modifiers, Panel, Rect, RichText, Sense, Slider, Stroke, TextureHandle, TextureOptions, Ui, vec2};
+use nucleo::filtros::Ajuste;
+use nucleo::{Capa, Combinar, Documento, Mezcla, archivo};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
+
+const ACENTO: Color32 = Color32::from_rgb(58, 123, 213);
+const EXTENSIONES: [&str; 7] = ["png", "jpg", "jpeg", "ora", "webp", "bmp", "gif"];
+
+/// Resultados que llegan de los hilos de archivos, para no congelar la ventana.
+enum Mensaje {
+    Abierta(PathBuf, Result<Documento, String>),
+    Guardada { id: u64, paso: u64, ruta: PathBuf, r: Result<(), String> },
+    SinGuardar,
+    PegarArchivo(Result<Documento, String>),
+}
+
+pub enum Dialogo {
+    Nuevo { w: usize, h: usize, transparente: bool },
+    Redimensionar { w: usize, h: usize, proporcion: bool, suave: bool },
+    Lienzo { w: usize, h: usize, ancla: (i32, i32) },
+    Ajuste { ajuste: Ajuste, base: Capa, pendiente: bool },
+    Suavizar { radio: f32 },
+    Cerrar(u64),
+    Salir,
+    Error(String),
+    Atajos,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Orden {
+    Nuevo, Abrir, Guardar, GuardarComo, Cerrar, Salir,
+    Deshacer, Rehacer, Cortar, Copiar, CopiarTodo, Pegar, Borrar, Rellenar, Todo, Nada, Invertir, SuavizarSel,
+    Recortar, Redimensionar, TamanoLienzo, GirarDer, GirarIzq, VoltearH, VoltearV, Aplanar,
+    CapaNueva, CapaDuplicar, CapaBorrar, CapaFusionar, CapaSubir, CapaBajar, CapaVoltearH, CapaVoltearV,
+    Ajustar(Ajuste),
+    ZoomMas, ZoomMenos, ZoomReal, ZoomAjustar,
+    Atajos,
+}
+
+const C: Modifiers = Modifiers::COMMAND;
+const CS: Modifiers = Modifiers::COMMAND.plus(Modifiers::SHIFT);
+
+/// Los que llevan Mayus van antes: el que es igual pero sin Mayus tambien aceptaria la tecla.
+const ATAJOS: [(Orden, Modifiers, Key); 33] = [
+    (Orden::GuardarComo, CS, Key::S),
+    (Orden::Rehacer, CS, Key::Z),
+    (Orden::Recortar, CS, Key::X),
+    (Orden::TamanoLienzo, CS, Key::R),
+    (Orden::Aplanar, CS, Key::F),
+    (Orden::CapaNueva, CS, Key::N),
+    (Orden::CapaDuplicar, CS, Key::D),
+    (Orden::CapaBorrar, CS, Key::Delete),
+    (Orden::CopiarTodo, CS, Key::C),
+    (Orden::Nuevo, C, Key::N),
+    (Orden::Abrir, C, Key::O),
+    (Orden::Guardar, C, Key::S),
+    (Orden::Cerrar, C, Key::W),
+    (Orden::Salir, C, Key::Q),
+    (Orden::Deshacer, C, Key::Z),
+    (Orden::Rehacer, C, Key::Y),
+    (Orden::Todo, C, Key::A),
+    (Orden::Nada, C, Key::D),
+    (Orden::Invertir, C, Key::I),
+    (Orden::Redimensionar, C, Key::R),
+    (Orden::GirarDer, C, Key::H),
+    (Orden::GirarIzq, C, Key::G),
+    (Orden::CapaFusionar, C, Key::M),
+    (Orden::ZoomMas, C, Key::Plus),
+    (Orden::ZoomMas, C, Key::Equals),
+    (Orden::ZoomMenos, C, Key::Minus),
+    (Orden::ZoomReal, C, Key::Num0),
+    (Orden::ZoomAjustar, C, Key::B),
+    (Orden::CapaSubir, Modifiers::ALT, Key::PageUp),
+    (Orden::CapaBajar, Modifiers::ALT, Key::PageDown),
+    (Orden::Borrar, Modifiers::NONE, Key::Delete),
+    (Orden::Rellenar, Modifiers::NONE, Key::Backspace),
+    (Orden::Atajos, Modifiers::NONE, Key::F1),
+];
+
+pub struct App {
+    pub pestanas: Vec<Pestana>,
+    pub actual: usize,
+    siguiente_id: u64,
+    pub herramienta: Herramienta,
+    pub op: Opciones,
+    pub primario: Tono,
+    pub secundario: Tono,
+    hex: String,
+    texturas: Texturas,
+    miniaturas: Vec<(Capa, TextureHandle)>,
+    pub dialogo: Option<Dialogo>,
+    renombrando: Option<(usize, String)>,
+    aviso: Option<(String, Instant)>,
+    tx: Sender<Mensaje>,
+    rx: Receiver<Mensaje>,
+    esperando: usize,
+    cerrar_al_guardar: Option<u64>,
+    salir: bool,
+    portapapeles: Option<arboard::Clipboard>,
+    pub copiado: Option<(usize, usize, Vec<nucleo::Px>)>,
+}
+
+impl App {
+    pub fn nueva(ctx: &egui::Context, rutas: Vec<PathBuf>) -> Self {
+        estilo(ctx);
+        let (tx, rx) = channel();
+        let mut a = Self {
+            pestanas: vec![],
+            actual: 0,
+            siguiente_id: 0,
+            herramienta: Herramienta::Pincel,
+            op: Opciones::default(),
+            primario: Tono::de([0, 0, 0, 255]),
+            secundario: Tono::de([255; 4]),
+            hex: String::new(),
+            texturas: Texturas::nuevas(ctx),
+            miniaturas: vec![],
+            dialogo: None,
+            renombrando: None,
+            aviso: None,
+            tx,
+            rx,
+            esperando: 0,
+            cerrar_al_guardar: None,
+            salir: false,
+            portapapeles: None,
+            copiado: None,
+        };
+        a.agregar("Sin título".into(), None, Documento::nuevo(1280, 720, Some([255; 4])));
+        for r in rutas {
+            a.abrir(ctx, r);
+        }
+        a
+    }
+
+    pub fn agregar(&mut self, nombre: String, ruta: Option<PathBuf>, doc: Documento) {
+        // La imagen en blanco del arranque se reemplaza si no se toco.
+        if ruta.is_some() && self.pestanas.len() == 1 && self.pestanas[0].ruta.is_none() && self.pestanas[0].hist.pasos().len() == 1 {
+            self.pestanas.clear();
+        }
+        self.siguiente_id += 1;
+        self.pestanas.push(Pestana::nueva(self.siguiente_id, nombre, ruta, doc));
+        self.actual = self.pestanas.len() - 1;
+    }
+
+    pub fn p(&mut self) -> &mut Pestana {
+        let i = self.actual;
+        &mut self.pestanas[i]
+    }
+
+    fn avisar(&mut self, s: impl Into<String>) {
+        self.aviso = Some((s.into(), Instant::now()));
+    }
+
+    // ---- Archivos ----
+
+    fn en_hilo(&mut self, ctx: &egui::Context, f: impl FnOnce() -> Mensaje + Send + 'static) {
+        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        self.esperando += 1;
+        std::thread::spawn(move || {
+            _ = tx.send(f());
+            ctx.request_repaint();
+        });
+    }
+
+    pub fn abrir(&mut self, ctx: &egui::Context, ruta: PathBuf) {
+        if let Some(i) = self.pestanas.iter().position(|p| p.ruta.as_ref() == Some(&ruta)) {
+            self.actual = i;
+            return;
+        }
+        self.en_hilo(ctx, move || {
+            let r = archivo::abrir(&ruta);
+            Mensaje::Abierta(ruta, r)
+        });
+    }
+
+    fn dialogo_abrir(&mut self, ctx: &egui::Context, pegar: bool) {
+        self.en_hilo(ctx, move || {
+            let d = rfd::FileDialog::new()
+                .set_title("Abrir imagen")
+                .add_filter("Imágenes", &EXTENSIONES)
+                .add_filter("Todos los archivos", &["*"]);
+            match d.pick_file() {
+                Some(r) if pegar => Mensaje::PegarArchivo(archivo::abrir(&r)),
+                Some(r) => {
+                    let d = archivo::abrir(&r);
+                    Mensaje::Abierta(r, d)
+                }
+                None => Mensaje::SinGuardar,
+            }
+        });
+    }
+
+    pub fn guardar(&mut self, ctx: &egui::Context, como: bool) {
+        let p = self.p();
+        p.cancelar();
+        let (id, paso, doc) = (p.id, p.hist.id(), p.doc.clone());
+        let con_capas = doc.capas.len() > 1;
+        // Con capas nuevas en un PNG se pregunta, para no aplanar sin avisar.
+        let directa = p.ruta.clone().filter(|r| !como && (!con_capas || archivo::guarda_capas(r)));
+        let base = Path::new(&p.nombre).file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let carpeta = p.ruta.as_ref().and_then(|r| r.parent()).map(Path::to_owned);
+        if directa.is_none() && con_capas && !como {
+            self.avisar("La imagen tiene capas: .ora las conserva, los demás formatos las juntan");
+        }
+        self.en_hilo(ctx, move || {
+            let ruta = directa.or_else(|| {
+                let ext = if con_capas { "ora" } else { "png" };
+                let mut d = rfd::FileDialog::new().set_title("Guardar imagen").set_file_name(format!("{base}.{ext}"));
+                let filtros: [(&str, &[&str]); 5] = [
+                    ("PNG", &["png"]),
+                    ("OpenRaster, con capas", &["ora"]),
+                    ("JPG", &["jpg", "jpeg"]),
+                    ("WebP sin pérdida", &["webp"]),
+                    ("BMP", &["bmp"]),
+                ];
+                for (n, e) in filtros {
+                    d = d.add_filter(n, e);
+                }
+                if let Some(c) = carpeta {
+                    d = d.set_directory(c);
+                }
+                d.save_file()
+            });
+            let Some(mut ruta) = ruta else { return Mensaje::SinGuardar };
+            if ruta.extension().is_none() {
+                ruta.set_extension(if con_capas { "ora" } else { "png" });
+                if ruta.exists() {
+                    // El dialogo solo pregunto por el nombre sin extension.
+                    let r = Err(format!("Ya existe {}. Escribe el nombre con su extensión para reemplazarlo.", ruta.display()));
+                    return Mensaje::Guardada { id, paso, ruta, r };
+                }
+            }
+            let r = archivo::guardar(&doc, &ruta);
+            Mensaje::Guardada { id, paso, ruta, r }
+        });
+    }
+
+    fn recibir(&mut self) {
+        while let Ok(m) = self.rx.try_recv() {
+            self.esperando -= 1;
+            match m {
+                Mensaje::Abierta(ruta, Ok(doc)) => {
+                    let nombre = nombre_de(&ruta);
+                    self.agregar(nombre, Some(ruta), doc);
+                }
+                Mensaje::Abierta(ruta, Err(e)) => {
+                    self.dialogo = Some(Dialogo::Error(format!("No se pudo abrir {}:\n{e}", ruta.display())));
+                }
+                Mensaje::PegarArchivo(Ok(d)) => {
+                    let pix = d.componer().pixeles();
+                    self.herramienta = Herramienta::Mover;
+                    self.p().pegar(d.w, d.h, pix);
+                }
+                Mensaje::PegarArchivo(Err(e)) => self.dialogo = Some(Dialogo::Error(e)),
+                Mensaje::Guardada { id, paso, ruta, r: Ok(()) } => {
+                    self.avisar(format!("Guardado en {}", ruta.display()));
+                    if let Some(p) = self.pestanas.iter_mut().find(|p| p.id == id) {
+                        p.hist.marcar_guardado(paso);
+                        p.nombre = nombre_de(&ruta);
+                        p.ruta = Some(ruta);
+                    }
+                    if self.cerrar_al_guardar.take_if(|c| *c == id).is_some() {
+                        self.cerrar(id);
+                    }
+                }
+                Mensaje::Guardada { r: Err(e), .. } => {
+                    self.cerrar_al_guardar = None;
+                    self.dialogo = Some(Dialogo::Error(format!("No se pudo guardar:\n{e}")));
+                }
+                Mensaje::SinGuardar => self.cerrar_al_guardar = None,
+            }
+        }
+    }
+
+    fn cerrar(&mut self, id: u64) {
+        self.pestanas.retain(|p| p.id != id);
+        if self.pestanas.is_empty() {
+            self.agregar("Sin título".into(), None, Documento::nuevo(1280, 720, Some([255; 4])));
+        }
+        self.actual = self.actual.min(self.pestanas.len() - 1);
+    }
+
+    fn pedir_cerrar(&mut self, id: u64) {
+        if self.pestanas.iter().any(|p| p.id == id && p.hist.modificado()) {
+            self.dialogo = Some(Dialogo::Cerrar(id));
+        } else {
+            self.cerrar(id);
+        }
+    }
+
+    // ---- Portapapeles ----
+
+    fn clip(&mut self) -> Option<&mut arboard::Clipboard> {
+        if self.portapapeles.is_none() {
+            self.portapapeles = arboard::Clipboard::new().ok();
+        }
+        self.portapapeles.as_mut()
+    }
+
+    fn copiar(&mut self, todo: bool) -> bool {
+        let d = &self.pestanas[self.actual].doc;
+        let c = if todo {
+            let mut plano = d.clone();
+            plano.aplanar();
+            plano.copiar()
+        } else {
+            d.copiar()
+        };
+        let Some((w, h, pix)) = c else { return false };
+        if !cfg!(test)
+            && let Some(c) = self.clip()
+        {
+            let bytes = pix.as_flattened().to_vec();
+            _ = c.set_image(arboard::ImageData { width: w, height: h, bytes: bytes.into() });
+        }
+        self.copiado = Some((w, h, pix));
+        true
+    }
+
+    fn pegar(&mut self) {
+        let mut img = None;
+        if !cfg!(test)
+            && let Some(c) = self.clip()
+        {
+            match c.get_image() {
+                Ok(i) => img = Some((i.width, i.height, i.bytes.as_chunks::<4>().0.to_vec())),
+                Err(arboard::Error::ContentNotAvailable) => {
+                    return self.avisar("El portapapeles no tiene ninguna imagen");
+                }
+                Err(_) => {}
+            }
+        }
+        // Si el sistema no deja leer el portapapeles, al menos funciona dentro del programa.
+        let Some((w, h, pix)) = img.or_else(|| self.copiado.clone()) else {
+            return self.avisar("El portapapeles no tiene ninguna imagen");
+        };
+        self.herramienta = Herramienta::Mover;
+        self.p().pegar(w, h, pix);
+    }
+
+    // ---- Ordenes ----
+
+    pub fn ejecutar(&mut self, ctx: &egui::Context, o: Orden) {
+        let (w, h) = (self.p().doc.w, self.p().doc.h);
+        let color = self.primario.px();
+        match o {
+            Orden::Nuevo => self.dialogo = Some(Dialogo::Nuevo { w: 1280, h: 720, transparente: false }),
+            Orden::Abrir => self.dialogo_abrir(ctx, false),
+            Orden::Guardar => self.guardar(ctx, false),
+            Orden::GuardarComo => self.guardar(ctx, true),
+            Orden::Cerrar => {
+                let id = self.p().id;
+                self.pedir_cerrar(id);
+            }
+            Orden::Salir => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Orden::Deshacer => {
+                if !self.p().cancelar() {
+                    self.p().viajar(|h| h.deshacer());
+                }
+            }
+            Orden::Rehacer => self.p().viajar(|h| h.rehacer()),
+            Orden::Copiar => _ = self.copiar(false),
+            Orden::CopiarTodo => _ = self.copiar(true),
+            Orden::Cortar => {
+                if self.copiar(false) {
+                    self.p().editar("Cortar", borrar);
+                }
+            }
+            Orden::Pegar => self.pegar(),
+            Orden::Borrar => self.p().editar("Borrar selección", borrar),
+            Orden::Rellenar => self.p().editar("Rellenar", |d| {
+                let sel = d.seleccion.clone();
+                let todo = nucleo::Mascara::nueva(d.w, d.h, 255);
+                nucleo::figuras::rellenar(d.capa_mut(), &todo, sel.as_deref(), color);
+                true
+            }),
+            Orden::Todo => self.p().seleccionar_todo(),
+            Orden::Nada => self.p().deseleccionar(),
+            Orden::Invertir => self.p().editar("Invertir selección", |d| {
+                let habia = d.seleccion.is_some();
+                d.invertir_seleccion();
+                habia
+            }),
+            Orden::SuavizarSel => {
+                if self.p().doc.seleccion.is_some() {
+                    self.dialogo = Some(Dialogo::Suavizar { radio: 5.0 });
+                } else {
+                    self.avisar("Primero selecciona algo");
+                }
+            }
+            Orden::Recortar => {
+                if self.p().doc.seleccion.is_none() {
+                    self.avisar("Primero selecciona la zona que quieres conservar");
+                }
+                self.p().editar("Recortar", |d| d.recortar_a_seleccion());
+            }
+            Orden::Redimensionar => self.dialogo = Some(Dialogo::Redimensionar { w, h, proporcion: true, suave: true }),
+            Orden::TamanoLienzo => self.dialogo = Some(Dialogo::Lienzo { w, h, ancla: (0, 0) }),
+            Orden::GirarDer => self.p().editar("Girar 90° a la derecha", |d| hecho(d.girar_derecha())),
+            Orden::GirarIzq => self.p().editar("Girar 90° a la izquierda", |d| hecho(d.girar_izquierda())),
+            Orden::VoltearH => self.p().editar("Voltear horizontal", |d| hecho(d.voltear(true))),
+            Orden::VoltearV => self.p().editar("Voltear vertical", |d| hecho(d.voltear(false))),
+            Orden::Aplanar => self.p().editar("Aplanar", |d| d.capas.len() > 1 && hecho(d.aplanar())),
+            Orden::CapaNueva => self.p().editar("Capa nueva", |d| hecho(d.agregar_capa())),
+            Orden::CapaDuplicar => self.p().editar("Duplicar capa", |d| hecho(d.duplicar_capa())),
+            Orden::CapaBorrar => {
+                if self.p().doc.capas.len() == 1 {
+                    self.avisar("La imagen necesita al menos una capa");
+                }
+                self.p().editar("Eliminar capa", |d| d.borrar_capa());
+            }
+            Orden::CapaFusionar => self.p().editar("Fusionar hacia abajo", |d| d.fusionar_abajo()),
+            Orden::CapaSubir => self.p().editar("Subir capa", |d| d.mover_capa(d.activa, d.activa + 1)),
+            Orden::CapaBajar => self.p().editar("Bajar capa", |d| d.activa > 0 && d.mover_capa(d.activa, d.activa - 1)),
+            Orden::CapaVoltearH => self.p().editar("Voltear capa", |d| voltear_capa(d, true)),
+            Orden::CapaVoltearV => self.p().editar("Voltear capa", |d| voltear_capa(d, false)),
+            Orden::Ajustar(a @ (Ajuste::Invertir | Ajuste::Grises | Ajuste::Sepia)) => {
+                self.p().editar(a.nombre(), |d| {
+                    let (base, sel) = (d.capa().clone(), d.seleccion.clone());
+                    a.aplicar(d.capa_mut(), &base, sel.as_deref());
+                    true
+                });
+            }
+            Orden::Ajustar(ajuste) => {
+                self.p().soltar();
+                let base = self.p().doc.capa().clone();
+                self.dialogo = Some(Dialogo::Ajuste { ajuste, base, pendiente: true });
+            }
+            Orden::ZoomMas => self.p().vista.acercar(1.25, None),
+            Orden::ZoomMenos => self.p().vista.acercar(0.8, None),
+            Orden::ZoomReal => {
+                let z = self.p().vista.zoom;
+                self.p().vista.acercar(1.0 / z, None);
+            }
+            Orden::ZoomAjustar => self.p().vista.ajustar = true,
+            Orden::Atajos => self.dialogo = Some(Dialogo::Atajos),
+        }
+    }
+
+    fn teclado(&mut self, ctx: &egui::Context) {
+        if self.dialogo.is_some() || ctx.text_edit_focused() {
+            return;
+        }
+        let mut ordenes = vec![];
+        ctx.input_mut(|i| {
+            for (o, m, k) in ATAJOS {
+                if i.consume_shortcut(&Atajo::new(m, k)) {
+                    ordenes.push(o);
+                }
+            }
+            for e in &i.events {
+                match e {
+                    egui::Event::Copy => ordenes.push(Orden::Copiar),
+                    egui::Event::Cut => ordenes.push(Orden::Cortar),
+                    egui::Event::Paste(_) | egui::Event::PasteImage(_) => ordenes.push(Orden::Pegar),
+                    _ => {}
+                }
+            }
+        });
+        for o in ordenes {
+            self.ejecutar(ctx, o);
+        }
+        let pulsada = |k| ctx.input(|i| i.modifiers.is_none() && i.key_pressed(k));
+        use Herramienta::*;
+        let rueda = |actual: Herramienta, v: &[Herramienta]| {
+            v.iter().position(|h| *h == actual).map_or(v[0], |i| v[(i + 1) % v.len()])
+        };
+        for (k, v) in [
+            (Key::S, &[SelRect, Lazo, SelElipse, Varita][..]),
+            (Key::M, &[Mover]),
+            (Key::H, &[Mano]),
+            (Key::B, &[Pincel]),
+            (Key::P, &[Lapiz]),
+            (Key::E, &[Borrador]),
+            (Key::U, &[Difuminar]),
+            (Key::F, &[Bote]),
+            (Key::G, &[Degradado]),
+            (Key::K, &[Cuentagotas]),
+            (Key::O, &[Linea, Rectangulo, Elipse]),
+        ] {
+            if pulsada(k) {
+                self.cambiar_herramienta(rueda(self.herramienta, v));
+            }
+        }
+        if pulsada(Key::X) {
+            std::mem::swap(&mut self.primario, &mut self.secundario);
+        }
+        let paso = (self.op.diametro * 0.15).max(1.0).round();
+        if pulsada(Key::OpenBracket) {
+            self.op.diametro = (self.op.diametro - paso).max(1.0);
+        }
+        if pulsada(Key::CloseBracket) {
+            self.op.diametro = (self.op.diametro + paso).min(500.0);
+        }
+        if pulsada(Key::Escape) && !self.p().cancelar() {
+            if self.herramienta == Mover && self.p().flotante.is_some() {
+                self.p().soltar();
+            }
+            self.p().deseleccionar();
+        }
+    }
+
+    fn cambiar_herramienta(&mut self, h: Herramienta) {
+        if self.herramienta != h {
+            self.p().soltar();
+            self.herramienta = h;
+        }
+    }
+
+    // ---- Interfaz ----
+
+    fn menus(&mut self, ui: &mut Ui) {
+        let mut orden = None;
+        let mut pegar_archivo = false;
+        egui::MenuBar::new().ui(ui, |ui| {
+            let mut op = |ui: &mut Ui, texto: &str, o: Orden| {
+                let mut b = egui::Button::new(texto);
+                let atajo = match o {
+                    Orden::Copiar => Some("Ctrl+C".to_string()),
+                    Orden::Cortar => Some("Ctrl+X".to_string()),
+                    Orden::Pegar => Some("Ctrl+V".to_string()),
+                    _ => ATAJOS.iter().find(|a| a.0 == o).map(|a| atajo_texto(a.1, a.2)),
+                };
+                if let Some(a) = atajo {
+                    b = b.shortcut_text(a);
+                }
+                if ui.add(b).clicked() {
+                    orden = Some(o);
+                }
+            };
+            ui.menu_button("Archivo", |ui| {
+                ui.set_min_width(230.0);
+                op(ui, "Nueva…", Orden::Nuevo);
+                op(ui, "Abrir…", Orden::Abrir);
+                if ui.button("Importar como capa…").clicked() {
+                    pegar_archivo = true;
+                }
+                ui.separator();
+                op(ui, "Guardar", Orden::Guardar);
+                op(ui, "Guardar como…", Orden::GuardarComo);
+                ui.separator();
+                op(ui, "Cerrar imagen", Orden::Cerrar);
+                op(ui, "Salir", Orden::Salir);
+            });
+            ui.menu_button("Editar", |ui| {
+                ui.set_min_width(250.0);
+                op(ui, "Deshacer", Orden::Deshacer);
+                op(ui, "Rehacer", Orden::Rehacer);
+                ui.separator();
+                op(ui, "Cortar", Orden::Cortar);
+                op(ui, "Copiar", Orden::Copiar);
+                op(ui, "Copiar todas las capas", Orden::CopiarTodo);
+                op(ui, "Pegar en capa nueva", Orden::Pegar);
+                ui.separator();
+                op(ui, "Seleccionar todo", Orden::Todo);
+                op(ui, "Deseleccionar", Orden::Nada);
+                op(ui, "Invertir selección", Orden::Invertir);
+                op(ui, "Difuminar borde de la selección…", Orden::SuavizarSel);
+                ui.separator();
+                op(ui, "Rellenar con el color primario", Orden::Rellenar);
+                op(ui, "Borrar selección", Orden::Borrar);
+            });
+            ui.menu_button("Imagen", |ui| {
+                ui.set_min_width(230.0);
+                op(ui, "Recortar a la selección", Orden::Recortar);
+                op(ui, "Cambiar tamaño…", Orden::Redimensionar);
+                op(ui, "Tamaño del lienzo…", Orden::TamanoLienzo);
+                ui.separator();
+                op(ui, "Girar a la derecha", Orden::GirarDer);
+                op(ui, "Girar a la izquierda", Orden::GirarIzq);
+                op(ui, "Voltear horizontal", Orden::VoltearH);
+                op(ui, "Voltear vertical", Orden::VoltearV);
+                ui.separator();
+                op(ui, "Aplanar", Orden::Aplanar);
+            });
+            ui.menu_button("Capas", |ui| {
+                ui.set_min_width(230.0);
+                op(ui, "Capa nueva", Orden::CapaNueva);
+                op(ui, "Duplicar capa", Orden::CapaDuplicar);
+                op(ui, "Eliminar capa", Orden::CapaBorrar);
+                op(ui, "Fusionar hacia abajo", Orden::CapaFusionar);
+                ui.separator();
+                op(ui, "Subir", Orden::CapaSubir);
+                op(ui, "Bajar", Orden::CapaBajar);
+                ui.separator();
+                op(ui, "Voltear capa horizontal", Orden::CapaVoltearH);
+                op(ui, "Voltear capa vertical", Orden::CapaVoltearV);
+            });
+            ui.menu_button("Ajustes", |ui| {
+                ui.set_min_width(190.0);
+                op(ui, "Brillo y contraste…", Orden::Ajustar(Ajuste::BrilloContraste { brillo: 0.0, contraste: 0.0 }));
+                op(ui, "Tono y saturación…", Orden::Ajustar(Ajuste::TonoSaturacion { tono: 0.0, saturacion: 0.0, luz: 0.0 }));
+                ui.separator();
+                op(ui, "Blanco y negro", Orden::Ajustar(Ajuste::Grises));
+                op(ui, "Sepia", Orden::Ajustar(Ajuste::Sepia));
+                op(ui, "Invertir colores", Orden::Ajustar(Ajuste::Invertir));
+            });
+            ui.menu_button("Efectos", |ui| {
+                ui.set_min_width(190.0);
+                op(ui, "Desenfoque gaussiano…", Orden::Ajustar(Ajuste::Desenfoque { radio: 5.0 }));
+                op(ui, "Enfocar…", Orden::Ajustar(Ajuste::Enfocar { radio: 3.0, cantidad: 80.0 }));
+                op(ui, "Pixelar…", Orden::Ajustar(Ajuste::Pixelar { lado: 10 }));
+            });
+            ui.menu_button("Ver", |ui| {
+                ui.set_min_width(190.0);
+                op(ui, "Acercar", Orden::ZoomMas);
+                op(ui, "Alejar", Orden::ZoomMenos);
+                op(ui, "Tamaño real", Orden::ZoomReal);
+                op(ui, "Ajustar a la ventana", Orden::ZoomAjustar);
+            });
+            ui.menu_button("Ayuda", |ui| op(ui, "Atajos de teclado", Orden::Atajos));
+        });
+        if pegar_archivo {
+            self.dialogo_abrir(ui.ctx(), true);
+        }
+        if let Some(o) = orden {
+            self.ejecutar(ui.ctx(), o);
+        }
+    }
+
+    fn opciones(&mut self, ui: &mut Ui) {
+        let h = self.herramienta;
+        ui.horizontal(|ui| {
+            ui.set_min_height(28.0);
+            ui.label(RichText::new(h.nombre()).strong());
+            ui.separator();
+            let op = &mut self.op;
+            let con_forma = matches!(h, Herramienta::Rectangulo | Herramienta::Elipse);
+            if h.es_pincel() || (con_forma && op.con_borde) {
+                let l = ui.label(if con_forma { "Grosor" } else { "Tamaño" });
+                ui.add(Slider::new(&mut op.diametro, 1.0..=500.0).logarithmic(true).fixed_decimals(0).suffix(" px"))
+                    .labelled_by(l.id);
+            }
+            if matches!(h, Herramienta::Pincel | Herramienta::Borrador | Herramienta::Linea) {
+                let l = ui.label("Dureza");
+                ui.add_enabled(op.suavizado, Slider::new(&mut op.dureza, 0.0..=100.0).fixed_decimals(0).suffix(" %"))
+                    .labelled_by(l.id);
+                let l = ui.label("Opacidad");
+                ui.add(Slider::new(&mut op.opacidad, 1.0..=100.0).fixed_decimals(0).suffix(" %")).labelled_by(l.id);
+                ui.checkbox(&mut op.suavizado, "Suavizar borde");
+            }
+            let mut cambio = false;
+            match h {
+                Herramienta::Difuminar => {
+                    let l = ui.label("Fuerza");
+                    ui.add(Slider::new(&mut op.fuerza, 0.5..=20.0).fixed_decimals(1)).labelled_by(l.id);
+                }
+                Herramienta::Varita | Herramienta::Bote => {
+                    let l = ui.label("Tolerancia");
+                    let s = Slider::new(&mut op.tolerancia, 0.0..=100.0).fixed_decimals(0).suffix(" %");
+                    cambio |= ui.add(s).labelled_by(l.id).changed();
+                    cambio |= ui.checkbox(&mut op.contigua, "Solo zona contigua").changed();
+                    cambio |= ui.checkbox(&mut op.toda_la_imagen, "Mirar todas las capas").changed();
+                }
+                Herramienta::Degradado => {
+                    ui.selectable_value(&mut op.radial, false, "Lineal");
+                    ui.selectable_value(&mut op.radial, true, "Radial");
+                    ui.separator();
+                    ui.selectable_value(&mut op.a_transparente, false, "Primario a secundario");
+                    ui.selectable_value(&mut op.a_transparente, true, "Primario a transparente");
+                }
+                Herramienta::Rectangulo | Herramienta::Elipse => {
+                    for (n, b, r) in [("Borde", true, false), ("Relleno", false, true), ("Borde y relleno", true, true)] {
+                        if ui.selectable_label((op.con_borde, op.con_relleno) == (b, r), n).clicked() {
+                            (op.con_borde, op.con_relleno) = (b, r);
+                        }
+                    }
+                }
+                Herramienta::Mover => {
+                    if let Some(f) = &self.pestanas[self.actual].flotante {
+                        let t = |i: usize, n: usize| (f.escala[i].abs() * n as f32).round();
+                        ui.label(format!("{} × {} px", t(0, f.w), t(1, f.h)));
+                        ui.label(format!("{:.1}°", f.angulo.to_degrees().rem_euclid(360.0)));
+                    }
+                }
+                _ => {}
+            }
+            if h.es_seleccion() {
+                if h == Herramienta::Varita {
+                    ui.separator();
+                }
+                for (n, m) in [
+                    ("Nueva", Combinar::Reemplazar),
+                    ("Sumar", Combinar::Sumar),
+                    ("Restar", Combinar::Restar),
+                    ("Cruzar", Combinar::Cruzar),
+                ] {
+                    ui.selectable_value(&mut op.modo_sel, m, n);
+                }
+            }
+            if cambio && h == Herramienta::Varita {
+                self.pestanas[self.actual].repetir_varita(&self.op);
+            }
+        });
+    }
+
+    fn barra_pestanas(&mut self, ui: &mut Ui) {
+        let (mut ir, mut cerrar) = (None, None);
+        egui::ScrollArea::horizontal().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for (i, p) in self.pestanas.iter().enumerate() {
+                    let punto = if p.hist.modificado() { " •" } else { "" };
+                    let r = ui.selectable_label(i == self.actual, format!("{}{punto}", p.nombre));
+                    if r.clicked() {
+                        ir = Some(i);
+                    }
+                    if ui.add(egui::Button::new("×").frame(false)).on_hover_text("Cerrar imagen").clicked() || r.middle_clicked() {
+                        cerrar = Some(p.id);
+                    }
+                    ui.add_space(6.0);
+                }
+            });
+        });
+        if let Some(i) = ir {
+            self.p().cancelar();
+            self.actual = i;
+            self.renombrando = None;
+        }
+        if let Some(id) = cerrar {
+            self.pedir_cerrar(id);
+        }
+    }
+
+    fn caja_herramientas(&mut self, ui: &mut Ui) {
+        ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
+        let mut nueva = None;
+        for par in Herramienta::TODAS.chunks(2) {
+            ui.horizontal(|ui| {
+                for &h in par {
+                    let (r, resp) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
+                    let elegida = h == self.herramienta;
+                    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, elegida, h.nombre()));
+                    let v = ui.style().interact_selectable(&resp, elegida);
+                    if elegida || resp.hovered() {
+                        ui.painter().rect_filled(r, 6.0, if elegida { ACENTO } else { v.weak_bg_fill });
+                    }
+                    let c = if elegida { Color32::WHITE } else { v.fg_stroke.color };
+                    iconos::herramienta(ui.painter(), r.shrink(6.0), h, c);
+                    let resp = resp.on_hover_ui(|ui| {
+                        ui.label(RichText::new(format!("{} ({})", h.nombre(), h.tecla())).strong());
+                        ui.label(h.ayuda());
+                    });
+                    if resp.clicked() {
+                        nueva = Some(h);
+                    }
+                }
+            });
+        }
+        if let Some(h) = nueva {
+            self.cambiar_herramienta(h);
+        }
+        ui.add_space(8.0);
+        let c = self.texturas.cuadros.id();
+        ui.horizontal(|ui| {
+            ui.add_space(10.0);
+            if color::muestras(ui, self.primario.px(), self.secundario.px(), c) {
+                std::mem::swap(&mut self.primario, &mut self.secundario);
+            }
+        });
+    }
+
+    fn panel_color(&mut self, ui: &mut Ui) {
+        titulo(ui, "Color");
+        color::selector(ui, &mut self.primario, self.texturas.cuadros.id());
+        ui.add_space(2.0);
+        if let Some((c, sec)) = color::paleta(ui) {
+            if sec { self.secundario.poner(c) } else { self.primario.poner(c) }
+        }
+        ui.horizontal(|ui| {
+            let l = ui.label("#");
+            let id = ui.make_persistent_id("hex");
+            if !ui.memory(|m| m.has_focus(id)) {
+                self.hex = color::a_hex(self.primario.px());
+            }
+            let r = ui.add(egui::TextEdit::singleline(&mut self.hex).id(id).desired_width(78.0)).labelled_by(l.id);
+            if r.changed()
+                && let Some(c) = color::leer_hex(&self.hex)
+            {
+                self.primario.poner(c);
+            }
+            let p = self.primario.px();
+            ui.weak(format!("{} · {} · {}", p[0], p[1], p[2]));
+        });
+    }
+
+    fn panel_capas(&mut self, ui: &mut Ui) {
+        titulo(ui, "Capas");
+        let i = self.actual;
+        let dibujando = self.pestanas[i].accion.is_some() || self.dialogo.is_some();
+        self.refrescar_miniaturas(ui.ctx(), dibujando);
+        let p = &mut self.pestanas[i];
+        let activa = p.doc.activa;
+        let mut registrar = None;
+        ui.horizontal(|ui| {
+            let c = p.doc.capa_mut();
+            let l = ui.add_sized([62.0, 18.0], egui::Label::new("Opacidad"));
+            let mut v = c.opacidad as f32 / 2.55;
+            let r = ui.add(Slider::new(&mut v, 0.0..=100.0).fixed_decimals(0).suffix(" %")).labelled_by(l.id);
+            if r.changed() {
+                c.opacidad = (v * 2.55).round() as u8;
+            }
+            if r.drag_stopped() || r.lost_focus() || (r.changed() && !r.dragged() && !r.has_focus()) {
+                registrar = Some("Opacidad de capa");
+            }
+        });
+        ui.horizontal(|ui| {
+            let c = p.doc.capa_mut();
+            let l = ui.add_sized([62.0, 18.0], egui::Label::new("Mezcla"));
+            let lista = egui::ComboBox::from_id_salt("mezcla").selected_text(c.mezcla.nombre()).width(130.0);
+            let r = lista.show_ui(ui, |ui| {
+                for m in Mezcla::TODAS {
+                    if ui.selectable_value(&mut c.mezcla, m, m.nombre()).changed() {
+                        registrar = Some("Modo de mezcla");
+                    }
+                }
+            });
+            r.response.labelled_by(l.id);
+        });
+        ui.add_space(2.0);
+
+        let mut elegir = None;
+        let mut nombre_nuevo = None;
+        egui::ScrollArea::vertical().id_salt("capas").max_height(210.0).auto_shrink([false, true]).show(ui, |ui| {
+            for k in (0..p.doc.capas.len()).rev() {
+                let ancho = ui.available_width();
+                let (r, resp) = ui.allocate_exact_size(vec2(ancho, 38.0), Sense::click());
+                let nombre = p.doc.capas[k].nombre.clone();
+                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, k == activa, &nombre));
+                let fondo = if k == activa {
+                    ACENTO.gamma_multiply(0.55)
+                } else if resp.hovered() {
+                    ui.visuals().widgets.hovered.weak_bg_fill
+                } else {
+                    Color32::TRANSPARENT
+                };
+                ui.painter().rect_filled(r, 5.0, fondo);
+                let ojo = Rect::from_center_size(r.left_center() + vec2(16.0, 0.0), vec2(26.0, 30.0));
+                let ro = ui.interact(ojo, resp.id.with("ojo"), Sense::click()).on_hover_text("Mostrar u ocultar");
+                let visible = p.doc.capas[k].visible;
+                ro.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, visible, format!("Ver {nombre}")));
+                let texto = ui.visuals().text_color();
+                let c = if visible { texto } else { texto.gamma_multiply(0.45) };
+                iconos::ojo(ui.painter(), Rect::from_center_size(ojo.center(), vec2(17.0, 17.0)), visible, c);
+                if ro.clicked() {
+                    p.doc.capas[k].visible = !visible;
+                    registrar = Some(if visible { "Ocultar capa" } else { "Mostrar capa" });
+                }
+                if let Some((_, t)) = self.miniaturas.get(k) {
+                    let hueco = Rect::from_center_size(r.left_center() + vec2(54.0, 0.0), vec2(42.0, 30.0));
+                    let s = t.resolution_vec2();
+                    let q = Rect::from_center_size(hueco.center(), s * (hueco.width() / s.x).min(hueco.height() / s.y));
+                    let mut m = egui::Mesh::with_texture(self.texturas.cuadros.id());
+                    m.add_rect_with_uv(q, Rect::from_min_size(egui::Pos2::ZERO, q.size() / 8.0), Color32::WHITE);
+                    ui.painter().add(egui::Shape::mesh(m));
+                    let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+                    ui.painter().image(t.id(), q, uv, Color32::WHITE);
+                }
+                let zona = Rect::from_min_max(r.min + vec2(82.0, 0.0), r.max - vec2(4.0, 0.0));
+                match &mut self.renombrando {
+                    Some((j, texto)) if *j == k => {
+                        let e = ui.put(zona.shrink2(vec2(0.0, 8.0)), egui::TextEdit::singleline(texto)).accessible_name("Nombre de la capa");
+                        if e.lost_focus() {
+                            nombre_nuevo = Some((k, texto.clone(), ui.input(|i| i.key_pressed(Key::Escape))));
+                        } else {
+                            e.request_focus();
+                        }
+                    }
+                    _ => {
+                        let g = ui.painter().layout(nombre, egui::FontId::proportional(13.5), c, f32::INFINITY);
+                        let pos = egui::pos2(zona.left(), zona.center().y - g.size().y / 2.0);
+                        ui.painter().with_clip_rect(zona.intersect(ui.clip_rect())).galley(pos, g, c);
+                    }
+                }
+                if resp.double_clicked() {
+                    self.renombrando = Some((k, p.doc.capas[k].nombre.clone()));
+                } else if resp.clicked() {
+                    elegir = Some(k);
+                }
+            }
+        });
+        if let Some((k, texto, escape)) = nombre_nuevo {
+            self.renombrando = None;
+            let texto = texto.trim();
+            if !escape && !texto.is_empty() && k < p.doc.capas.len() && p.doc.capas[k].nombre != texto {
+                p.doc.capas[k].nombre = texto.into();
+                registrar = Some("Renombrar capa");
+            }
+        }
+        if let Some(n) = registrar {
+            p.registrar(n);
+        }
+        if let Some(k) = elegir {
+            p.elegir_capa(k);
+        }
+        ui.add_space(4.0);
+        let mut orden = None;
+        ui.horizontal(|ui| {
+            for (t, ayuda, o) in [
+                ("+", "Capa nueva", Orden::CapaNueva),
+                ("−", "Eliminar capa", Orden::CapaBorrar),
+                ("", "Subir capa", Orden::CapaSubir),
+                ("", "Bajar capa", Orden::CapaBajar),
+            ] {
+                let r = ui.add_sized([28.0, 24.0], egui::Button::new(t)).on_hover_text(ayuda).accessible_name(ayuda);
+                if t.is_empty() {
+                    let k = if o == Orden::CapaSubir { 1.0 } else { -1.0 };
+                    let v = [(-5.0, 2.5), (0.0, -3.0), (5.0, 2.5)].map(|(x, y)| r.rect.center() + vec2(x, y * k));
+                    ui.painter().add(egui::Shape::line(v.to_vec(), Stroke::new(1.6, ui.visuals().text_color())));
+                }
+                if r.clicked() {
+                    orden = Some(o);
+                }
+            }
+            if ui.button("Duplicar").clicked() {
+                orden = Some(Orden::CapaDuplicar);
+            }
+            if ui.button("Fusionar").on_hover_text("Juntar con la capa de abajo").clicked() {
+                orden = Some(Orden::CapaFusionar);
+            }
+        });
+        if let Some(o) = orden {
+            self.ejecutar(ui.ctx(), o);
+        }
+    }
+
+    fn refrescar_miniaturas(&mut self, ctx: &egui::Context, dibujando: bool) {
+        let doc = &self.pestanas[self.actual].doc;
+        self.miniaturas.truncate(doc.capas.len());
+        for (k, c) in doc.capas.iter().enumerate() {
+            let igual = self.miniaturas.get(k).is_some_and(|(v, _)| {
+                (v.w, v.h) == (c.w, c.h) && v.bloques.iter().zip(&c.bloques).all(|(a, b)| std::sync::Arc::ptr_eq(a, b))
+            });
+            if igual || (dibujando && k < self.miniaturas.len()) {
+                continue;
+            }
+            let e = (84.0 / c.w as f32).min(60.0 / c.h as f32);
+            let (w, h) = (((c.w as f32 * e) as usize).max(1), ((c.h as f32 * e) as usize).max(1));
+            let pix = (0..w * h)
+                .map(|i| {
+                    // Promedio de 3 x 3 muestras por punto.
+                    let mut s = [0u32; 4];
+                    for j in 0..9 {
+                        let x = ((i % w * 3 + j % 3) * c.w / (w * 3)) as i32;
+                        let y = ((i / w * 3 + j / 3) * c.h / (h * 3)) as i32;
+                        let p = c.px(x, y);
+                        (0..3).for_each(|q| s[q] += p[q] as u32 * p[3] as u32 / 255);
+                        s[3] += p[3] as u32;
+                    }
+                    let [r, g, b, a] = s.map(|v| (v / 9) as u8);
+                    Color32::from_rgba_premultiplied(r, g, b, a)
+                })
+                .collect();
+            let img = ColorImage::new([w, h], pix);
+            match self.miniaturas.get_mut(k) {
+                Some(m) => {
+                    m.1.set(img, TextureOptions::LINEAR);
+                    m.0 = c.clone();
+                }
+                None => self.miniaturas.push((c.clone(), ctx.load_texture("miniatura", img, TextureOptions::LINEAR))),
+            }
+        }
+    }
+
+    fn panel_historial(&mut self, ui: &mut Ui) {
+        titulo(ui, "Historial");
+        let p = &mut self.pestanas[self.actual];
+        let mut ir = None;
+        let pos = p.hist.pos();
+        egui::ScrollArea::vertical().id_salt("historial").auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            for (i, paso) in p.hist.pasos().iter().enumerate() {
+                let t = RichText::new(&paso.nombre);
+                let t = if i > pos { t.weak().italics() } else { t };
+                if ui.selectable_label(i == pos, t).clicked() {
+                    ir = Some(i);
+                }
+            }
+        });
+        if let Some(i) = ir {
+            p.viajar(|h| Some(h.ir_a(i)));
+        }
+    }
+
+    fn barra_estado(&mut self, ui: &mut Ui) {
+        if self.aviso.as_ref().is_some_and(|a| a.1.elapsed() > Duration::from_secs(5)) {
+            self.aviso = None;
+        }
+        ui.horizontal(|ui| {
+            match &self.aviso {
+                Some((s, _)) => {
+                    ui.colored_label(Color32::from_rgb(250, 200, 110), s);
+                    ui.ctx().request_repaint_after(Duration::from_secs(1));
+                }
+                None => _ = ui.add(egui::Label::new(RichText::new(self.herramienta.ayuda()).weak()).truncate()),
+            }
+            let i = self.actual;
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let p = &mut self.pestanas[i];
+                let mut z = p.vista.zoom * 100.0;
+                let s = Slider::new(&mut z, 2.0..=6400.0).logarithmic(true).fixed_decimals(0).suffix(" %");
+                if ui.add(s).accessible_name("Zoom").changed() {
+                    p.vista.acercar(z / 100.0 / p.vista.zoom, None);
+                }
+                if ui.button("Ajustar").clicked() {
+                    p.vista.ajustar = true;
+                }
+                ui.separator();
+                ui.label(format!("{} × {} px", p.doc.w, p.doc.h));
+                if p.accion.is_none()
+                    && let Some(a) = p.caja_seleccion()
+                {
+                    ui.separator();
+                    ui.label(format!("Selección {} × {}", a.ancho(), a.alto()));
+                }
+                if let Some(c) = p.cursor {
+                    ui.separator();
+                    ui.label(format!("{}, {}", c[0].floor(), c[1].floor()));
+                }
+                if self.esperando > 0 {
+                    ui.spinner();
+                }
+            });
+        });
+    }
+
+    fn dialogos(&mut self, ctx: &egui::Context) {
+        let Some(mut d) = self.dialogo.take() else { return };
+        let mut fin = Fin::Seguir;
+        let ajuste = matches!(d, Dialogo::Ajuste { .. });
+        let mut contenido = |ui: &mut Ui| {
+            ui.set_width(if matches!(d, Dialogo::Atajos) { 430.0 } else { 320.0 });
+            ui.spacing_mut().item_spacing.y = 8.0;
+            fin = self.cuerpo_dialogo(ui, &mut d);
+        };
+        if ajuste {
+            // Ventana suelta para poder ver la imagen mientras se mueven los controles.
+            egui::Window::new("ajuste").title_bar(false).resizable(false).default_pos([90.0, 110.0]).show(ctx, contenido);
+        } else {
+            egui::Modal::new(egui::Id::unique("dialogo")).show(ctx, &mut contenido);
+        }
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            fin = Fin::Cancelar;
+        }
+        match fin {
+            Fin::Seguir => self.dialogo = Some(d),
+            Fin::Cancelar => {
+                if let Dialogo::Ajuste { base, .. } = d {
+                    self.p().doc.capa_mut().bloques = base.bloques;
+                }
+            }
+            Fin::Aceptar => self.aceptar(ctx, d),
+        }
+    }
+
+    fn cuerpo_dialogo(&mut self, ui: &mut Ui, d: &mut Dialogo) -> Fin {
+        let lado = |ui: &mut Ui, v: &mut usize, nombre: &str| {
+            ui.add(egui::DragValue::new(v).range(1..=nucleo::documento::MAX_LADO).suffix(" px")).accessible_name(nombre).changed()
+        };
+        match d {
+            Dialogo::Nuevo { w, h, transparente } => {
+                ui.heading("Imagen nueva");
+                medidas(ui, |ui| lado(ui, w, "Ancho"), |ui| lado(ui, h, "Alto"));
+                ui.horizontal_wrapped(|ui| {
+                    for (a, b) in [(1280, 720), (1920, 1080), (1080, 1080), (2480, 3508), (64, 64)] {
+                        if ui.small_button(format!("{a}×{b}")).clicked() {
+                            (*w, *h) = (a, b);
+                        }
+                    }
+                });
+                ui.checkbox(transparente, "Fondo transparente");
+                botones(ui, "Crear")
+            }
+            Dialogo::Redimensionar { w, h, proporcion, suave } => {
+                let (w0, h0) = (self.p().doc.w as f32, self.p().doc.h as f32);
+                ui.heading("Cambiar tamaño de la imagen");
+                let (cw, ch) = medidas(ui, |ui| lado(ui, w, "Ancho"), |ui| lado(ui, h, "Alto"));
+                if *proporcion && cw {
+                    *h = ((*w as f32 * h0 / w0).round() as usize).max(1);
+                } else if *proporcion && ch {
+                    *w = ((*h as f32 * w0 / h0).round() as usize).max(1);
+                }
+                ui.checkbox(proporcion, "Mantener la proporción");
+                ui.checkbox(suave, "Suavizar (desactívalo para pixel art)");
+                botones(ui, "Aplicar")
+            }
+            Dialogo::Lienzo { w, h, ancla } => {
+                ui.heading("Tamaño del lienzo");
+                ui.label("La imagen no se escala: se agrega o se recorta espacio.");
+                medidas(ui, |ui| lado(ui, w, "Ancho"), |ui| lado(ui, h, "Alto"));
+                ui.label("Dónde queda la imagen:");
+                egui::Grid::new("ancla").spacing([3.0, 3.0]).show(ui, |ui| {
+                    for y in -1..=1 {
+                        for x in -1..=1 {
+                            let t = if *ancla == (x, y) { "×" } else { " " };
+                            if ui.add_sized([26.0, 26.0], egui::Button::selectable(*ancla == (x, y), t)).accessible_name(format!("Ancla {x}, {y}")).clicked() {
+                                *ancla = (x, y);
+                            }
+                        }
+                        ui.end_row();
+                    }
+                });
+                botones(ui, "Aplicar")
+            }
+            Dialogo::Suavizar { radio } => {
+                ui.heading("Difuminar borde de la selección");
+                ui.add(Slider::new(radio, 1.0..=100.0).suffix(" px").text("Radio"));
+                botones(ui, "Aplicar")
+            }
+            Dialogo::Ajuste { ajuste, base, pendiente } => {
+                ui.heading(ajuste.nombre());
+                let antes = *ajuste;
+                let mut s = |t: &str, v: &mut f32, a: f32, b: f32| {
+                    ui.horizontal(|ui| {
+                        let l = ui.add_sized([72.0, 18.0], egui::Label::new(t));
+                        ui.add(Slider::new(v, a..=b).fixed_decimals(0)).labelled_by(l.id);
+                    });
+                };
+                match ajuste {
+                    Ajuste::Desenfoque { radio } => s("Radio", radio, 0.0, 200.0),
+                    Ajuste::Enfocar { radio, cantidad } => {
+                        s("Radio", radio, 1.0, 50.0);
+                        s("Cantidad", cantidad, 0.0, 300.0);
+                    }
+                    Ajuste::Pixelar { lado } => {
+                        let mut v = *lado as f32;
+                        s("Tamaño", &mut v, 1.0, 200.0);
+                        *lado = v.round() as i32;
+                    }
+                    Ajuste::BrilloContraste { brillo, contraste } => {
+                        s("Brillo", brillo, -100.0, 100.0);
+                        s("Contraste", contraste, -100.0, 100.0);
+                    }
+                    Ajuste::TonoSaturacion { tono, saturacion, luz } => {
+                        s("Tono", tono, -180.0, 180.0);
+                        s("Saturación", saturacion, -100.0, 100.0);
+                        s("Luz", luz, -100.0, 100.0);
+                    }
+                    _ => {}
+                }
+                if antes != *ajuste || std::mem::take(pendiente) {
+                    let doc = &mut self.pestanas[self.actual].doc;
+                    let sel = doc.seleccion.clone();
+                    ajuste.aplicar(doc.capa_mut(), base, sel.as_deref());
+                    ui.ctx().request_repaint();
+                }
+                botones(ui, "Aplicar")
+            }
+            Dialogo::Cerrar(id) => {
+                let id = *id;
+                let nombre = self.pestanas.iter().find(|p| p.id == id).map(|p| p.nombre.clone()).unwrap_or_default();
+                ui.heading("Hay cambios sin guardar");
+                ui.label(format!("¿Guardar los cambios de «{nombre}» antes de cerrar?"));
+                let mut fin = Fin::Seguir;
+                ui.horizontal(|ui| {
+                    if ui.button("Guardar").clicked() {
+                        self.actual = self.pestanas.iter().position(|p| p.id == id).unwrap_or(self.actual);
+                        self.cerrar_al_guardar = Some(id);
+                        self.guardar(ui.ctx(), false);
+                        fin = Fin::Cancelar;
+                    }
+                    if ui.button("No guardar").clicked() {
+                        fin = Fin::Aceptar;
+                    }
+                    if ui.button("Cancelar").clicked() {
+                        fin = Fin::Cancelar;
+                    }
+                });
+                fin
+            }
+            Dialogo::Salir => {
+                ui.heading("Hay cambios sin guardar");
+                for p in self.pestanas.iter().filter(|p| p.hist.modificado()) {
+                    ui.label(format!("• {}", p.nombre));
+                }
+                botones(ui, "Salir sin guardar")
+            }
+            Dialogo::Error(e) => {
+                ui.heading("Algo salió mal");
+                ui.label(e.as_str());
+                if ui.button("Entendido").clicked() || ui.input(|i| i.key_pressed(Key::Enter)) { Fin::Cancelar } else { Fin::Seguir }
+            }
+            Dialogo::Atajos => {
+                ui.heading("Atajos de teclado");
+                egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                    egui::Grid::new("atajos").num_columns(2).striped(true).spacing([24.0, 4.0]).show(ui, |ui| {
+                        let mut fila = |a: &str, b: &str| {
+                            ui.label(RichText::new(a).monospace());
+                            ui.label(b);
+                            ui.end_row();
+                        };
+                        for h in Herramienta::TODAS {
+                            fila(h.tecla(), h.nombre());
+                        }
+                        for (a, b) in [
+                            ("[  ]", "Tamaño del pincel"),
+                            ("X", "Intercambiar colores"),
+                            ("Ctrl+rueda", "Zoom"),
+                            ("Rueda / Mayús+rueda", "Desplazar"),
+                            ("Espacio o botón central", "Arrastrar la vista"),
+                            ("Ctrl / Alt al seleccionar", "Sumar / restar"),
+                            ("Mayús al arrastrar", "Proporción o ángulo fijo"),
+                            ("Esc", "Cancelar o deseleccionar"),
+                            ("Ctrl+Z / Ctrl+Y", "Deshacer / rehacer"),
+                            ("Ctrl+C / X / V", "Copiar, cortar, pegar en capa nueva"),
+                            ("Ctrl+Mayús+N", "Capa nueva"),
+                            ("Ctrl+M", "Fusionar hacia abajo"),
+                            ("Ctrl+Mayús+X", "Recortar a la selección"),
+                        ] {
+                            fila(a, b);
+                        }
+                    });
+                });
+                if ui.button("Cerrar").clicked() { Fin::Cancelar } else { Fin::Seguir }
+            }
+        }
+    }
+
+    fn aceptar(&mut self, ctx: &egui::Context, d: Dialogo) {
+        match d {
+            Dialogo::Nuevo { w, h, transparente } => {
+                self.agregar("Sin título".into(), None, Documento::nuevo(w, h, (!transparente).then_some([255; 4])));
+            }
+            Dialogo::Redimensionar { w, h, suave, .. } => self.p().editar("Cambiar tamaño", |d| {
+                (w, h) != (d.w, d.h) && hecho(d.redimensionar(w, h, suave))
+            }),
+            Dialogo::Lienzo { w, h, ancla } => self.p().editar("Tamaño del lienzo", |d| {
+                let lugar = |a: i32, nuevo: usize, viejo: usize| (nuevo as i32 - viejo as i32) * (a + 1) / 2;
+                (w, h) != (d.w, d.h) && hecho(d.cambiar_lienzo(w, h, lugar(ancla.0, w, d.w), lugar(ancla.1, h, d.h)))
+            }),
+            Dialogo::Suavizar { radio } => self.p().editar("Difuminar borde", |d| {
+                let Some(s) = &d.seleccion else { return false };
+                d.seleccion = Some(s.suavizar(radio / 2.0).into());
+                true
+            }),
+            Dialogo::Ajuste { ajuste, .. } => self.p().registrar(ajuste.nombre()),
+            Dialogo::Cerrar(id) => self.cerrar(id),
+            Dialogo::Salir => {
+                self.salir = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Dialogo::Error(_) | Dialogo::Atajos => {}
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.recibir();
+        if ctx.input(|i| i.viewport().close_requested()) && !self.salir && self.pestanas.iter().any(|p| p.hist.modificado()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            // Un ajuste a medias se descarta antes de preguntar.
+            if let Some(Dialogo::Ajuste { base, .. }) = self.dialogo.take() {
+                self.p().doc.capa_mut().bloques = base.bloques;
+            }
+            self.dialogo = Some(Dialogo::Salir);
+        }
+        self.teclado(&ctx);
+
+        let libre = self.dialogo.is_none();
+        let marco = egui::Frame::new().fill(ui.visuals().panel_fill).inner_margin(egui::Margin::symmetric(8, 5));
+        Panel::top("menu").frame(marco).show(ui, |ui| ui.add_enabled_ui(libre, |ui| self.menus(ui)));
+        Panel::top("opciones").frame(marco).show(ui, |ui| ui.add_enabled_ui(libre, |ui| self.opciones(ui)));
+        Panel::bottom("estado").frame(marco).show(ui, |ui| self.barra_estado(ui));
+        Panel::left("herramientas").frame(marco).exact_size(83.0).resizable(false).show(ui, |ui| {
+            ui.add_enabled_ui(libre, |ui| self.caja_herramientas(ui));
+        });
+        Panel::right("paneles").frame(marco).exact_size(300.0).resizable(false).show(ui, |ui| {
+            ui.add_enabled_ui(libre, |ui| {
+                self.panel_color(ui);
+                ui.separator();
+                self.panel_capas(ui);
+                ui.separator();
+                self.panel_historial(ui);
+            });
+        });
+        Panel::top("pestanas").frame(marco).show(ui, |ui| ui.add_enabled_ui(libre, |ui| self.barra_pestanas(ui)));
+
+        egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+            let ent = Entorno {
+                herramienta: self.herramienta,
+                op: &self.op,
+                primario: self.primario.px(),
+                secundario: self.secundario.px(),
+                texturas: &self.texturas,
+                activo: self.dialogo.is_none(),
+            };
+            let s = self.pestanas[self.actual].ui(ui, &ent);
+            if let Some((c, sec)) = s.color {
+                if sec { self.secundario.poner(c) } else { self.primario.poner(c) }
+            }
+            if let Some(a) = s.aviso {
+                self.avisar(a);
+            }
+        });
+        self.dialogos(&ctx);
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Fin {
+    Seguir,
+    Cancelar,
+    Aceptar,
+}
+
+fn botones(ui: &mut Ui, aceptar: &str) -> Fin {
+    let mut fin = Fin::Seguir;
+    ui.horizontal(|ui| {
+        let b = egui::Button::new(RichText::new(aceptar).color(Color32::WHITE)).fill(ACENTO);
+        if ui.add(b).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+            fin = Fin::Aceptar;
+        }
+        if ui.button("Cancelar").clicked() {
+            fin = Fin::Cancelar;
+        }
+    });
+    fin
+}
+
+fn medidas(ui: &mut Ui, a: impl FnOnce(&mut Ui) -> bool, b: impl FnOnce(&mut Ui) -> bool) -> (bool, bool) {
+    ui.horizontal(|ui| {
+        ui.label("Ancho");
+        let a = a(ui);
+        ui.add_space(8.0);
+        ui.label("Alto");
+        (a, b(ui))
+    })
+    .inner
+}
+
+fn titulo(ui: &mut Ui, s: &str) {
+    ui.label(RichText::new(s).strong().size(13.0));
+}
+
+fn hecho(_: ()) -> bool {
+    true
+}
+
+fn borrar(d: &mut Documento) -> bool {
+    let sel = d.seleccion.clone();
+    nucleo::figuras::borrar(d.capa_mut(), sel.as_deref());
+    true
+}
+
+fn voltear_capa(d: &mut Documento, horizontal: bool) -> bool {
+    let mut solo = Documento::de_capas(d.w, d.h, vec![d.capa().clone()]);
+    solo.voltear(horizontal);
+    *d.capa_mut() = solo.capas.remove(0);
+    true
+}
+
+fn nombre_de(r: &Path) -> String {
+    r.file_name().unwrap_or_default().to_string_lossy().into_owned()
+}
+
+fn atajo_texto(m: Modifiers, k: Key) -> String {
+    let mut s = String::new();
+    for (si, t) in [(m.command || m.ctrl, "Ctrl+"), (m.alt, "Alt+"), (m.shift, "Mayús+")] {
+        if si {
+            s += t;
+        }
+    }
+    s + match k {
+        Key::Delete => "Supr",
+        Key::Backspace => "Retroceso",
+        Key::PageUp => "RePág",
+        Key::PageDown => "AvPág",
+        Key::Plus => "+",
+        Key::Minus => "-",
+        k => k.name(),
+    }
+}
+
+fn estilo(ctx: &egui::Context) {
+    ctx.set_theme(egui::Theme::Dark);
+    // Ctrl + y Ctrl - son para la imagen, no para la interfaz.
+    ctx.options_mut(|o| o.zoom_with_keyboard = false);
+    ctx.all_styles_mut(|s| {
+        s.spacing.item_spacing = vec2(6.0, 5.0);
+        s.spacing.button_padding = vec2(8.0, 4.0);
+        s.spacing.slider_width = 110.0;
+        let v = &mut s.visuals;
+        v.panel_fill = Color32::from_rgb(38, 40, 46);
+        v.window_fill = Color32::from_rgb(44, 46, 53);
+        v.extreme_bg_color = Color32::from_rgb(26, 27, 31);
+        v.selection.bg_fill = ACENTO;
+        v.selection.stroke = Stroke::new(1.0, Color32::WHITE);
+        v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(56, 59, 67));
+        v.widgets.noninteractive.fg_stroke.color = Color32::from_gray(205);
+        v.widgets.inactive.fg_stroke.color = Color32::from_gray(215);
+        v.widgets.inactive.weak_bg_fill = Color32::from_rgb(56, 59, 67);
+        v.widgets.inactive.bg_fill = Color32::from_rgb(62, 65, 74);
+        v.widgets.hovered.weak_bg_fill = Color32::from_rgb(68, 72, 82);
+        v.slider_trailing_fill = true;
+    });
+}

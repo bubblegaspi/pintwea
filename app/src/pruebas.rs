@@ -1,0 +1,415 @@
+//! Pruebas que manejan la ventana de verdad (sin mostrarla) con mouse y teclado simulados.
+//! Con `CAPTURAS=carpeta` ademas guardan imagenes de como se ve.
+use crate::app::{App, Dialogo, Orden};
+use crate::herramientas::Herramienta as H;
+use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, vec2};
+use egui_kittest::{Harness, kittest::Queryable};
+use nucleo::filtros::Ajuste;
+use nucleo::{Combinar, Documento};
+
+const NEGRO: [u8; 4] = [0, 0, 0, 255];
+const BLANCO: [u8; 4] = [255; 4];
+const ROJO: [u8; 4] = [255, 0, 0, 255];
+
+fn abrir(w: usize, h: usize) -> Harness<'static, App> {
+    let mut t = Harness::builder().with_size(vec2(1280.0, 800.0)).wgpu().build_eframe(|cc| {
+        let mut a = App::nueva(&cc.egui_ctx, vec![]);
+        a.pestanas.clear();
+        a.agregar("prueba".into(), None, Documento::nuevo(w, h, Some(BLANCO)));
+        a
+    });
+    t.run_steps(3);
+    t
+}
+
+fn pos(t: &Harness<App>, x: f32, y: f32) -> Pos2 {
+    let a = t.state();
+    a.pestanas[a.actual].vista.a_pantalla([x, y])
+}
+
+fn boton(t: &mut Harness<App>, p: Pos2, b: PointerButton, pressed: bool, m: Modifiers) {
+    t.event(Event::ModifiersChanged(m));
+    t.event(Event::PointerButton { pos: p, button: b, pressed, modifiers: m });
+    t.step();
+}
+
+fn arrastrar_con(t: &mut Harness<App>, puntos: &[(f32, f32)], b: PointerButton, m: Modifiers) {
+    let v: Vec<Pos2> = puntos.iter().map(|p| pos(t, p.0, p.1)).collect();
+    t.event(Event::PointerMoved(v[0]));
+    t.step();
+    boton(t, v[0], b, true, m);
+    for p in &v[1..] {
+        t.event(Event::PointerMoved(*p));
+        t.step();
+    }
+    boton(t, *v.last().unwrap(), b, false, m);
+    t.event(Event::ModifiersChanged(Modifiers::NONE));
+    t.step();
+}
+
+fn arrastrar(t: &mut Harness<App>, puntos: &[(f32, f32)]) {
+    arrastrar_con(t, puntos, PointerButton::Primary, Modifiers::NONE);
+}
+
+fn tecla(t: &mut Harness<App>, m: Modifiers, k: Key) {
+    t.key_press_modifiers(m, k);
+    t.run_steps(2);
+}
+
+fn px(t: &Harness<App>, x: i32, y: i32) -> [u8; 4] {
+    let a = t.state();
+    a.pestanas[a.actual].doc.color_en(x, y)
+}
+
+fn orden(t: &mut Harness<App>, o: Orden) {
+    let ctx = t.ctx.clone();
+    t.state_mut().ejecutar(&ctx, o);
+    t.run_steps(3);
+}
+
+fn captura(t: &mut Harness<App>, nombre: &str) {
+    if let Ok(d) = std::env::var("CAPTURAS") {
+        t.render().unwrap().save(format!("{d}/{nombre}.png")).unwrap();
+    }
+}
+
+#[test]
+fn pincel_deshacer_y_color_secundario() {
+    let mut t = abrir(400, 300);
+    arrastrar(&mut t, &[(50.0, 50.0), (200.0, 50.0)]);
+    assert_eq!(px(&t, 120, 50), NEGRO);
+    assert_eq!(px(&t, 120, 80), BLANCO);
+    tecla(&mut t, Modifiers::COMMAND, Key::Z);
+    assert_eq!(px(&t, 120, 50), BLANCO);
+    tecla(&mut t, Modifiers::COMMAND, Key::Y);
+    assert_eq!(px(&t, 120, 50), NEGRO);
+    t.state_mut().secundario.poner(ROJO);
+    arrastrar_con(&mut t, &[(50.0, 100.0), (200.0, 100.0)], PointerButton::Secondary, Modifiers::NONE);
+    assert_eq!(px(&t, 120, 100), ROJO);
+    // Borrador por teclado.
+    tecla(&mut t, Modifiers::NONE, Key::E);
+    assert_eq!(t.state().herramienta, H::Borrador);
+    arrastrar(&mut t, &[(120.0, 30.0), (120.0, 120.0)]);
+    assert_eq!(px(&t, 120, 50), [0; 4]);
+}
+
+#[test]
+fn pintar_fuera_del_lienzo_no_salta() {
+    // El mouse que sale y vuelve a entrar debe unir los puntos correctos.
+    let mut t = abrir(200, 200);
+    arrastrar(&mut t, &[(100.0, 100.0), (260.0, 100.0), (260.0, 150.0), (100.0, 150.0)]);
+    assert_eq!(px(&t, 195, 100), NEGRO);
+    assert_eq!(px(&t, 195, 150), NEGRO);
+    assert_eq!(px(&t, 150, 125), BLANCO);
+}
+
+#[test]
+fn seleccion_sumar_restar_y_borrar() {
+    let mut t = abrir(400, 300);
+    t.state_mut().herramienta = H::SelRect;
+    arrastrar(&mut t, &[(50.0, 50.0), (150.0, 150.0)]);
+    arrastrar_con(&mut t, &[(200.0, 50.0), (250.0, 100.0)], PointerButton::Primary, Modifiers::CTRL);
+    arrastrar_con(&mut t, &[(50.0, 50.0), (100.0, 150.0)], PointerButton::Primary, Modifiers::ALT);
+    let s = t.state_mut().p().doc.seleccion.clone().unwrap();
+    assert_eq!((s.en(75, 75), s.en(125, 75), s.en(225, 75), s.en(180, 75)), (0, 255, 255, 0));
+    tecla(&mut t, Modifiers::NONE, Key::Delete);
+    assert_eq!(px(&t, 125, 75)[3], 0);
+    assert_eq!(px(&t, 75, 75), BLANCO);
+    // Un clic suelto quita la seleccion.
+    arrastrar(&mut t, &[(300.0, 200.0), (300.0, 200.0)]);
+    assert!(t.state_mut().p().doc.seleccion.is_none());
+    t.state_mut().herramienta = H::Lazo;
+    arrastrar(&mut t, &[(200.0, 200.0), (300.0, 200.0), (300.0, 280.0), (200.0, 280.0)]);
+    assert_eq!(t.state_mut().p().doc.seleccion.as_ref().unwrap().en(250, 240), 255);
+    tecla(&mut t, Modifiers::NONE, Key::Escape);
+    assert!(t.state_mut().p().doc.seleccion.is_none());
+}
+
+#[test]
+fn varita_con_tolerancia_viva() {
+    let mut t = abrir(300, 200);
+    t.state_mut().op.suavizado = false;
+    arrastrar(&mut t, &[(150.0, -20.0), (150.0, 220.0)]);
+    t.state_mut().herramienta = H::Varita;
+    arrastrar(&mut t, &[(50.0, 100.0)]);
+    let n = |t: &mut Harness<App>| {
+        t.state_mut().p().doc.seleccion.as_ref().map_or(0, |s| s.d.iter().filter(|v| **v > 0).count())
+    };
+    let pasos = t.state_mut().p().hist.pasos().len();
+    let una = n(&mut t);
+    assert!(una > 25000 && una < 30000, "{una}");
+    let a = t.state_mut();
+    a.op.tolerancia = 100.0;
+    let i = a.actual;
+    a.pestanas[i].repetir_varita(&a.op);
+    t.step();
+    assert_eq!(n(&mut t), 60000);
+    assert_eq!(t.state_mut().p().hist.pasos().len(), pasos, "ajustar no agrega pasos");
+}
+
+#[test]
+fn mover_seleccion_y_pegar() {
+    let mut t = abrir(400, 300);
+    t.state_mut().op.diametro = 20.0;
+    arrastrar(&mut t, &[(100.0, 100.0), (101.0, 100.0)]);
+    t.state_mut().herramienta = H::SelRect;
+    arrastrar(&mut t, &[(80.0, 80.0), (120.0, 120.0)]);
+    tecla(&mut t, Modifiers::NONE, Key::M);
+    arrastrar(&mut t, &[(105.0, 105.0), (150.0, 105.0), (205.0, 105.0)]);
+    assert_eq!(px(&t, 200, 100), NEGRO);
+    assert_eq!(px(&t, 100, 100)[3], 0);
+    tecla(&mut t, Modifiers::NONE, Key::ArrowRight);
+    let c = t.state_mut().p().doc.seleccion.as_ref().unwrap().caja().unwrap();
+    assert_eq!((c.x0, c.x1, c.y0), (181, 221, 80));
+    // Estirar desde la esquina.
+    arrastrar(&mut t, &[(221.0, 120.0), (261.0, 160.0)]);
+    let c = t.state_mut().p().doc.seleccion.as_ref().unwrap().caja().unwrap();
+    assert_eq!((c.x0, c.x1, c.y0, c.y1), (181, 261, 80, 160));
+    captura(&mut t, "mover");
+    orden(&mut t, Orden::Copiar);
+    orden(&mut t, Orden::Pegar);
+    assert_eq!(t.state_mut().p().doc.capas.len(), 2);
+    assert!(t.state_mut().p().flotante.is_some());
+    for _ in 0..3 {
+        tecla(&mut t, Modifiers::COMMAND, Key::Z);
+    }
+    assert_eq!(t.state_mut().p().doc.capas.len(), 1);
+    assert_eq!(px(&t, 200, 100), NEGRO);
+}
+
+#[test]
+fn escape_cancela_el_trazo() {
+    let mut t = abrir(300, 200);
+    let (a, b) = (pos(&t, 50.0, 50.0), pos(&t, 150.0, 50.0));
+    t.event(Event::PointerMoved(a));
+    t.step();
+    boton(&mut t, a, PointerButton::Primary, true, Modifiers::NONE);
+    t.event(Event::PointerMoved(b));
+    t.step();
+    assert_eq!(px(&t, 100, 50), NEGRO);
+    tecla(&mut t, Modifiers::NONE, Key::Escape);
+    assert_eq!(px(&t, 100, 50), BLANCO);
+    boton(&mut t, b, PointerButton::Primary, false, Modifiers::NONE);
+    assert!(!t.state_mut().p().hist.modificado());
+}
+
+#[test]
+fn ajuste_con_vista_previa_aceptar_y_cancelar() {
+    let mut t = abrir(300, 200);
+    orden(&mut t, Orden::Ajustar(Ajuste::BrilloContraste { brillo: -50.0, contraste: 0.0 }));
+    assert!(px(&t, 10, 10)[0] < 210, "se ve antes de aceptar");
+    t.get_by_label("Cancelar").click();
+    t.run_steps(3);
+    assert_eq!(px(&t, 10, 10), BLANCO);
+    assert!(t.state().dialogo.is_none());
+    orden(&mut t, Orden::Ajustar(Ajuste::BrilloContraste { brillo: -50.0, contraste: 0.0 }));
+    t.get_by_label("Aplicar").click();
+    t.run_steps(3);
+    assert!(px(&t, 10, 10)[0] < 210);
+    assert!(t.state_mut().p().hist.modificado());
+    // Con un dialogo abierto no se puede pintar.
+    orden(&mut t, Orden::Nuevo);
+    let antes = t.state_mut().p().hist.pasos().len();
+    arrastrar(&mut t, &[(50.0, 150.0), (250.0, 150.0)]);
+    assert_eq!(t.state_mut().p().hist.pasos().len(), antes);
+    tecla(&mut t, Modifiers::NONE, Key::Escape);
+    assert!(t.state().dialogo.is_none());
+}
+
+#[test]
+fn capas_desde_el_panel() {
+    let mut t = abrir(300, 200);
+    t.get_by_label("Capa nueva").click();
+    t.run_steps(3);
+    assert_eq!(t.state_mut().p().doc.capas.len(), 2);
+    arrastrar(&mut t, &[(50.0, 50.0), (250.0, 50.0)]);
+    assert_eq!(px(&t, 150, 50), NEGRO);
+    t.get_by_label("Ver Capa 2").click();
+    t.run_steps(3);
+    assert_eq!(px(&t, 150, 50), BLANCO);
+    let pasos = t.state_mut().p().hist.pasos().len();
+    arrastrar(&mut t, &[(50.0, 80.0), (250.0, 80.0)]);
+    assert_eq!(t.state_mut().p().hist.pasos().len(), pasos, "no se pinta en una capa oculta");
+    t.get_by_label("Ver Capa 2").click();
+    t.run_steps(3);
+    t.get_by_label("Fusionar").click();
+    t.run_steps(3);
+    assert_eq!(t.state_mut().p().doc.capas.len(), 1);
+    assert_eq!(px(&t, 150, 50), NEGRO);
+}
+
+#[test]
+fn cerrar_con_cambios_pregunta() {
+    let mut t = abrir(300, 200);
+    arrastrar(&mut t, &[(50.0, 50.0), (250.0, 50.0)]);
+    orden(&mut t, Orden::Cerrar);
+    assert!(matches!(t.state().dialogo, Some(Dialogo::Cerrar(_))));
+    captura(&mut t, "cerrar");
+    t.get_by_label("No guardar").click();
+    t.run_steps(3);
+    assert_eq!(t.state().pestanas.len(), 1);
+    assert!(!t.state_mut().p().hist.modificado());
+}
+
+#[test]
+fn guardar_y_abrir_en_segundo_plano() {
+    let dir = std::env::temp_dir().join(format!("lienzo-ui-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let ruta = dir.join("dibujo.png");
+    let mut t = abrir(300, 200);
+    arrastrar(&mut t, &[(50.0, 50.0), (250.0, 50.0)]);
+    t.state_mut().p().ruta = Some(ruta.clone());
+    let esperar = |t: &mut Harness<App>, listo: &dyn Fn(&mut App) -> bool| {
+        for _ in 0..500 {
+            t.step();
+            if listo(t.state_mut()) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("no termino a tiempo");
+    };
+    orden(&mut t, Orden::Guardar);
+    esperar(&mut t, &|a| !a.p().hist.modificado());
+    orden(&mut t, Orden::Cerrar);
+    let ctx = t.ctx.clone();
+    t.state_mut().abrir(&ctx, ruta);
+    esperar(&mut t, &|a| a.p().nombre == "dibujo.png");
+    t.run_steps(2);
+    assert_eq!(t.state().pestanas.len(), 1, "reemplaza a la imagen vacia");
+    assert_eq!(px(&t, 150, 50), NEGRO);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn lo_que_se_ve_es_lo_que_hay() {
+    // Compara la pantalla con el documento tras pintar, deshacer y cambiar el zoom.
+    let mut t = abrir(1500, 1100);
+    t.state_mut().primario.poner(ROJO);
+    t.state_mut().op.diametro = 80.0;
+    t.state_mut().op.dureza = 100.0;
+    arrastrar(&mut t, &[(200.0, 200.0), (1300.0, 900.0)]);
+    let comparar = |t: &mut Harness<App>, puntos: &[(f32, f32)]| {
+        t.remove_cursor();
+        t.run_steps(2);
+        let img = t.render().unwrap();
+        for &(x, y) in puntos {
+            let p = pos(t, x + 0.5, y + 0.5);
+            let v = img.get_pixel(p.x as u32, p.y as u32).0;
+            let e = px(t, x as i32, y as i32);
+            assert!((0..3).all(|i| v[i].abs_diff(e[i]) <= 2), "en {x},{y}: pantalla {v:?}, documento {e:?}");
+        }
+    };
+    let puntos = [(750.0, 550.0), (512.0, 398.0), (100.0, 1000.0), (1400.0, 100.0), (1020.0, 722.0)];
+    comparar(&mut t, &puntos);
+    assert_eq!(px(&t, 750, 550), ROJO);
+    tecla(&mut t, Modifiers::COMMAND, Key::Z);
+    comparar(&mut t, &puntos);
+    tecla(&mut t, Modifiers::COMMAND, Key::Y);
+    orden(&mut t, Orden::ZoomReal);
+    comparar(&mut t, &[(750.0, 550.0), (640.0, 640.0), (900.0, 400.0)]);
+    t.state_mut().p().vista.acercar(20.0, None);
+    comparar(&mut t, &[(750.0, 550.0), (755.0, 540.0)]);
+    t.state_mut().p().vista.ajustar = true;
+    t.state_mut().p().vista.acercar(0.05, None);
+    comparar(&mut t, &puntos);
+}
+
+#[test]
+fn recorrer_toda_la_interfaz() {
+    // La libreria de pruebas falla si falta un glifo, un nombre accesible o si dos controles chocan.
+    let mut t = abrir(300, 200);
+    for h in H::TODAS {
+        t.get_by_label(h.nombre()).click();
+        t.run_steps(3);
+        assert_eq!(t.state().herramienta, h);
+        arrastrar(&mut t, &[(60.0, 60.0), (140.0, 120.0), (90.0, 150.0)]);
+    }
+    for m in ["Archivo", "Editar", "Imagen", "Capas", "Ajustes", "Efectos", "Ver", "Ayuda"] {
+        t.get_by_role_and_label(eframe::egui::Role::Button, m).click();
+        t.run_steps(4);
+        captura(&mut t, &format!("menu-{m}"));
+        t.key_press(Key::Escape);
+        t.run_steps(4);
+    }
+    for o in [
+        Orden::Nuevo,
+        Orden::Redimensionar,
+        Orden::TamanoLienzo,
+        Orden::Atajos,
+        Orden::Ajustar(Ajuste::Desenfoque { radio: 5.0 }),
+        Orden::Ajustar(Ajuste::Enfocar { radio: 3.0, cantidad: 80.0 }),
+        Orden::Ajustar(Ajuste::Pixelar { lado: 10 }),
+        Orden::Ajustar(Ajuste::TonoSaturacion { tono: 90.0, saturacion: 10.0, luz: 0.0 }),
+    ] {
+        orden(&mut t, o);
+        assert!(t.state().dialogo.is_some(), "{o:?}");
+        tecla(&mut t, Modifiers::NONE, Key::Escape);
+        assert!(t.state().dialogo.is_none(), "{o:?}");
+    }
+    use Orden::*;
+    for o in [
+        Todo, SuavizarSel, Nada, CapaNueva, CapaDuplicar, CapaBajar, CapaSubir, CapaVoltearH, CapaVoltearV, Rellenar,
+        CapaFusionar, GirarDer, GirarIzq, VoltearH, VoltearV, CopiarTodo, Aplanar, CapaBorrar, Invertir, Recortar,
+        ZoomMas, ZoomMenos, ZoomReal, ZoomAjustar, Ajustar(Ajuste::Sepia), Ajustar(Ajuste::Grises), Ajustar(Ajuste::Invertir),
+    ] {
+        orden(&mut t, o);
+        t.state_mut().dialogo = None;
+    }
+    while t.state_mut().p().hist.pos() > 0 {
+        orden(&mut t, Deshacer);
+    }
+    assert_eq!(px(&t, 60, 60), BLANCO);
+}
+
+/// No comprueba nada: arma un dibujo de ejemplo para mirar la interfaz.
+#[test]
+fn galeria() {
+    if std::env::var("CAPTURAS").is_err() {
+        return;
+    }
+    let mut t = abrir(900, 600);
+    let a = t.state_mut();
+    a.herramienta = H::Degradado;
+    a.primario.poner([33, 150, 243, 255]);
+    a.secundario.poner([255, 205, 178, 255]);
+    arrastrar(&mut t, &[(450.0, 0.0), (450.0, 600.0)]);
+    orden(&mut t, Orden::CapaNueva);
+    let a = t.state_mut();
+    a.herramienta = H::Elipse;
+    (a.op.con_borde, a.op.con_relleno) = (false, true);
+    a.primario.poner([255, 235, 59, 255]);
+    arrastrar(&mut t, &[(620.0, 80.0), (760.0, 220.0)]);
+    orden(&mut t, Orden::CapaNueva);
+    let a = t.state_mut();
+    a.herramienta = H::Pincel;
+    a.op.diametro = 60.0;
+    a.op.dureza = 20.0;
+    a.primario.poner([56, 142, 60, 255]);
+    let onda: Vec<_> = (0..46).map(|i| (i as f32 * 20.0, 480.0 + 50.0 * (i as f32 / 5.0).sin())).collect();
+    arrastrar(&mut t, &onda);
+    let a = t.state_mut();
+    a.op.diametro = 10.0;
+    a.op.dureza = 100.0;
+    a.primario.poner([114, 9, 183, 255]);
+    let espiral: Vec<_> = (0..90).map(|i| i as f32 / 9.0).map(|k| (250.0 + 14.0 * k * k.cos(), 230.0 + 14.0 * k * k.sin())).collect();
+    arrastrar(&mut t, &espiral);
+    captura(&mut t, "pincel");
+    t.state_mut().herramienta = H::Lazo;
+    let lazo: Vec<_> = (0..40).map(|i| i as f32 / 40.0 * 6.283).map(|k| (250.0 + (170.0 + 20.0 * (5.0 * k).cos()) * k.cos(), 230.0 + 150.0 * k.sin())).collect();
+    arrastrar(&mut t, &lazo);
+    captura(&mut t, "lazo");
+    t.state_mut().herramienta = H::Varita;
+    t.state_mut().op.modo_sel = Combinar::Reemplazar;
+    orden(&mut t, Orden::Ajustar(Ajuste::Desenfoque { radio: 14.0 }));
+    captura(&mut t, "desenfoque");
+    t.get_by_label("Cancelar").click();
+    t.run_steps(2);
+    t.state_mut().herramienta = H::Pincel;
+    let p = pos(&t, 310.0, 250.0);
+    t.state_mut().p().vista.acercar(18.0, Some(p));
+    orden(&mut t, Orden::Nada);
+    captura(&mut t, "zoom");
+    orden(&mut t, Orden::Redimensionar);
+    captura(&mut t, "dialogo");
+}

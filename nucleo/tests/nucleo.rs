@@ -1,0 +1,338 @@
+use nucleo::figuras::{self, Degradado, Forma};
+use nucleo::filtros::Ajuste;
+use nucleo::flotante::Flotante;
+use nucleo::trazo::{Punta, Tinta, Trazo};
+use nucleo::*;
+use std::sync::Arc;
+
+const ROJO: Px = [255, 0, 0, 255];
+const AZUL: Px = [0, 0, 255, 255];
+const BLANCO: Px = [255; 4];
+
+fn dura(d: f32) -> Punta {
+    Punta { diametro: d, dureza: 1.0, opacidad: 255, suavizado: true }
+}
+
+#[test]
+fn mezcla_basica() {
+    use mezcla::*;
+    assert_eq!(sobre(AZUL, ROJO, Mezcla::Normal), ROJO);
+    assert_eq!(sobre(NADA, [9, 8, 7, 100], Mezcla::Multiplicar), [9, 8, 7, 100]);
+    assert_eq!(sobre([200, 100, 0, 255], [128, 255, 9, 255], Mezcla::Multiplicar), [100, 100, 0, 255]);
+    let p = sobre([0, 0, 0, 255], [255, 255, 255, 128], Mezcla::Normal);
+    assert_eq!(p, [128, 128, 128, 255]);
+    // Un pixel transparente no aporta su color.
+    assert_eq!(interpolar([255, 0, 0, 0], AZUL, 128), [0, 0, 255, 128]);
+}
+
+#[test]
+fn ida_y_vuelta_de_pixeles_con_tamano_no_multiplo() {
+    let (w, h) = (131, 77);
+    let pix: Vec<Px> = (0..w * h).map(|i| [(i % 251) as u8, (i / 251) as u8, 7, 255]).collect();
+    let c = Capa::desde_pixeles("a", w, h, &pix);
+    assert_eq!(c.pixeles(), pix);
+    assert_eq!(c.px(130, 76), pix[w * h - 1]);
+    assert_eq!(c.px(131, 0), NADA);
+    let z = c.extraer(Area::new(-2, -1, 3, 2));
+    assert_eq!(z[0], NADA);
+    assert_eq!(z[5 + 2], pix[0]);
+}
+
+#[test]
+fn trazo_no_acumula_opacidad_y_respeta_seleccion() {
+    let mut d = Documento::nuevo(200, 200, Some(BLANCO));
+    d.seleccionar(Mascara::rect(200, 200, Area::new(0, 0, 100, 200)), Combinar::Reemplazar);
+    let sel = d.seleccion.clone();
+    let mut t = Trazo::nuevo(d.capa(), Tinta::Color([0, 0, 0, 255]), Punta { opacidad: 128, ..dura(20.0) });
+    for p in [[20.0, 100.0], [180.0, 100.0], [20.0, 100.0], [180.0, 100.0]] {
+        t.hasta(d.capa_mut(), sel.as_deref(), p);
+    }
+    assert_eq!(d.capa().px(50, 100), [127, 127, 127, 255]);
+    assert_eq!(d.capa().px(99, 100), [127, 127, 127, 255]);
+    assert_eq!(d.capa().px(100, 100), BLANCO, "fuera de la seleccion no se pinta");
+    assert_eq!(d.capa().px(50, 120), BLANCO);
+}
+
+#[test]
+fn trazo_suave_cae_hacia_el_borde_sin_huecos() {
+    let mut d = Documento::nuevo(300, 100, None);
+    let mut t = Trazo::nuevo(d.capa(), Tinta::Color(ROJO), Punta { dureza: 0.0, ..dura(40.0) });
+    t.hasta(d.capa_mut(), None, [30.0, 50.0]);
+    t.hasta(d.capa_mut(), None, [270.0, 50.0]);
+    let fila: Vec<u8> = (40..260).map(|x| d.capa().px(x, 55)[3]).collect();
+    assert!(fila.iter().all(|&a| a == fila[0]), "el trazo debe ser parejo a lo largo");
+    let col: Vec<u8> = (50..72).map(|y| d.capa().px(150, y)[3]).collect();
+    assert!(col.windows(2).all(|v| v[0] >= v[1]) && col[0] > 240 && col[21] == 0, "{col:?}");
+}
+
+#[test]
+fn borrador_y_lapiz() {
+    let mut d = Documento::nuevo(50, 50, Some(BLANCO));
+    let mut t = Trazo::nuevo(d.capa(), Tinta::Borrar, dura(10.0));
+    t.hasta(d.capa_mut(), None, [25.0, 25.0]);
+    assert_eq!(d.capa().px(25, 25)[3], 0);
+    assert_eq!(d.capa().px(40, 25), BLANCO);
+    let mut d = Documento::nuevo(50, 50, None);
+    let mut t = Trazo::nuevo(d.capa(), Tinta::Color(ROJO), dura(1.0));
+    t.lapiz(d.capa_mut(), None, [0.5, 0.5]);
+    t.lapiz(d.capa_mut(), None, [49.5, 20.5]);
+    let n = d.capa().pixeles().iter().filter(|p| **p == ROJO).count();
+    assert_eq!(n, 50, "una linea de un pixel por columna");
+}
+
+#[test]
+fn varita_y_bote() {
+    let mut d = Documento::nuevo(100, 100, Some(BLANCO));
+    // Pared vertical que separa el lienzo en dos.
+    let pared = Mascara::rect(100, 100, Area::new(50, 0, 52, 100));
+    figuras::rellenar(d.capa_mut(), &pared, None, ROJO);
+    let pix = d.capa().pixeles();
+    let m = Mascara::similar(&pix, 100, 100, 10, 10, 0, true);
+    assert_eq!(m.caja(), Some(Area::new(0, 0, 50, 100)));
+    let m2 = Mascara::similar(&pix, 100, 100, 10, 10, 0, false);
+    assert_eq!(m2.d.iter().filter(|v| **v == 255).count(), 9800);
+    let m3 = Mascara::similar(&pix, 100, 100, 10, 10, 255, true);
+    assert_eq!(m3.d.iter().filter(|v| **v == 255).count(), 10000);
+    figuras::rellenar(d.capa_mut(), &m, None, AZUL);
+    assert_eq!(d.capa().px(0, 99), AZUL);
+    assert_eq!(d.capa().px(60, 50), BLANCO);
+}
+
+#[test]
+fn selecciones() {
+    let r = |a, b, c, d| Mascara::rect(20, 20, Area::new(a, b, c, d));
+    let mut d = Documento::nuevo(20, 20, None);
+    d.seleccionar(r(0, 0, 10, 10), Combinar::Reemplazar);
+    d.seleccionar(r(5, 5, 15, 15), Combinar::Sumar);
+    d.seleccionar(r(0, 0, 5, 5), Combinar::Restar);
+    let s = d.seleccion.clone().unwrap();
+    assert_eq!(s.d.iter().filter(|v| **v > 0).count(), 100 + 100 - 25 - 25);
+    d.invertir_seleccion();
+    assert_eq!(d.seleccion.as_ref().unwrap().en(0, 0), 255);
+    d.seleccionar(r(0, 0, 20, 20), Combinar::Restar);
+    assert!(d.seleccion.is_none(), "una seleccion vacia equivale a no tener");
+    // El contorno de un rectangulo son 4 tramos.
+    let mut c = r(3, 4, 8, 9).contorno();
+    c.sort();
+    assert_eq!(c, vec![[3, 4, 3, 9], [3, 4, 8, 4], [3, 9, 8, 9], [8, 4, 8, 9]]);
+    // El lazo cubre el area esperada.
+    let l = Mascara::poligono(20, 20, &[[2.0, 2.0], [12.0, 2.0], [2.0, 12.0]]);
+    let area: f32 = l.d.iter().map(|v| *v as f32 / 255.0).sum();
+    assert!((area - 50.0).abs() < 1.0, "{area}");
+    let e = Mascara::elipse(100, 100, Area::new(10, 10, 90, 90));
+    let area: f32 = e.d.iter().map(|v| *v as f32 / 255.0).sum();
+    assert!((area - 5026.5).abs() < 15.0, "{area}");
+}
+
+#[test]
+fn desenfoque_conserva_y_coincide_con_la_gaussiana() {
+    let n = 101;
+    let mut v = vec![[0f32; 4]; n * n];
+    v[50 * n + 50] = [1000.0; 4];
+    filtros::gauss(&mut v, n, n, 5.0);
+    let suma: f32 = v.iter().map(|p| p[0]).sum();
+    assert!((suma - 1000.0).abs() < 1.0, "{suma}");
+    let var: f32 = v.iter().enumerate().map(|(i, p)| p[0] * ((i % n) as f32 - 50.0).powi(2)).sum::<f32>() / suma;
+    assert!((var.sqrt() - 5.0).abs() < 0.15, "sigma real {}", var.sqrt());
+    // Un color liso no cambia, ni siquiera en los bordes.
+    let d = Documento::nuevo(130, 70, Some([10, 200, 30, 255]));
+    let mut c = d.capa().clone();
+    Ajuste::Desenfoque { radio: 30.0 }.aplicar(&mut c, d.capa(), None);
+    assert!(c.pixeles().iter().all(|p| *p == [10, 200, 30, 255]));
+}
+
+#[test]
+fn ajustes_neutros_no_cambian_nada() {
+    let pix: Vec<Px> = (0..100 * 100).map(|i| [(i * 7) as u8, (i * 13) as u8, (i / 40) as u8, 255]).collect();
+    let base = Capa::desde_pixeles("a", 100, 100, &pix);
+    let mut c = base.clone();
+    for a in [
+        Ajuste::BrilloContraste { brillo: 0.0, contraste: 0.0 },
+        Ajuste::TonoSaturacion { tono: 0.0, saturacion: 0.0, luz: 0.0 },
+        Ajuste::Pixelar { lado: 1 },
+    ] {
+        a.aplicar(&mut c, &base, None);
+        let peor = c.pixeles().iter().zip(&pix).flat_map(|(a, b)| (0..4).map(|i| a[i].abs_diff(b[i]))).max();
+        assert!(peor <= Some(1), "{a:?} {peor:?}");
+    }
+    let mut c2 = base.clone();
+    Ajuste::Invertir.aplicar(&mut c, &base, None);
+    Ajuste::Invertir.aplicar(&mut c2, &c, None);
+    assert_eq!(c2.pixeles(), pix);
+}
+
+#[test]
+fn pincel_difuminar_mezcla_el_borde() {
+    let mut d = Documento::nuevo(100, 100, Some(BLANCO));
+    figuras::rellenar(d.capa_mut(), &Mascara::rect(100, 100, Area::new(0, 0, 50, 100)), None, [0, 0, 0, 255]);
+    let mut t = Trazo::nuevo(d.capa(), Tinta::Difuminar { sigma: 4.0 }, dura(30.0));
+    t.hasta(d.capa_mut(), None, [50.0, 50.0]);
+    let g = d.capa().px(50, 50)[0];
+    assert!((100..=170).contains(&g), "{g}");
+    assert_eq!(d.capa().px(50, 90), BLANCO);
+}
+
+#[test]
+fn degradado_y_formas() {
+    let mut d = Documento::nuevo(100, 20, None);
+    let base = d.capa().clone();
+    let g = Degradado { desde: [0.0, 0.0], hasta: [100.0, 0.0], radial: false, c0: [0, 0, 0, 255], c1: BLANCO };
+    figuras::degradado(d.capa_mut(), &base, None, g);
+    assert!(d.capa().px(0, 5)[0] < 5 && d.capa().px(99, 5)[0] > 250);
+    assert!(d.capa().px(50, 5)[0].abs_diff(128) < 3);
+    let mut d = Documento::nuevo(100, 100, None);
+    let base = d.capa().clone();
+    for elipse in [false, true] {
+        let f = Forma { elipse, desde: [80.0, 80.0], hasta: [20.0, 20.0], grosor: 4.0, borde: Some(ROJO), relleno: Some(AZUL) };
+        figuras::forma(d.capa_mut(), &base, None, f);
+        assert_eq!(d.capa().px(50, 50), AZUL);
+        assert_eq!(d.capa().px(20, 50), ROJO);
+        assert_eq!(d.capa().px(10, 50), NADA);
+    }
+}
+
+#[test]
+fn flotante_mover_girar_escalar() {
+    let mut d = Documento::nuevo(100, 100, Some(BLANCO));
+    figuras::rellenar(d.capa_mut(), &Mascara::rect(100, 100, Area::new(10, 10, 20, 30)), None, ROJO);
+    let original = d.capa().pixeles();
+    d.seleccionar(Mascara::rect(100, 100, Area::new(10, 10, 20, 30)), Combinar::Reemplazar);
+    let mut f = Flotante::levantar(&d).unwrap();
+    f.dibujar(&mut d);
+    assert_eq!(d.capa().pixeles(), original, "sin mover no cambia nada");
+    f.centro[0] += 40.0;
+    f.dibujar(&mut d);
+    assert_eq!(d.capa().px(15, 15), NADA, "deja un hueco");
+    assert_eq!(d.capa().px(55, 15), ROJO);
+    assert_eq!(d.seleccion.as_ref().unwrap().caja(), Some(Area::new(50, 10, 60, 30)));
+    f.angulo = std::f32::consts::FRAC_PI_2;
+    f.dibujar(&mut d);
+    assert_eq!(d.capa().px(46, 20), ROJO);
+    assert_eq!(d.capa().px(55, 12), BLANCO);
+    f.angulo = 0.0;
+    let fijo = f.punto(-1.0, -1.0);
+    f.estirar(1.0, 1.0, [70.0, 50.0], false);
+    assert_eq!(f.escala, [2.0, 2.0]);
+    let q = f.punto(-1.0, -1.0);
+    assert!((q[0] - fijo[0]).abs() < 1e-3 && (q[1] - fijo[1]).abs() < 1e-3);
+    f.dibujar(&mut d);
+    assert_eq!(d.capa().px(68, 48), ROJO);
+    assert_eq!((d.capa().px(50, 10), d.capa().px(69, 49)), (ROJO, ROJO), "bordes limpios al escalar");
+    assert_eq!((d.capa().px(49, 10), d.capa().px(70, 49)), (BLANCO, BLANCO));
+    // Sacarlo entero del lienzo y volver no pierde nada.
+    let c = f.centro;
+    f.centro = [-500.0, -500.0];
+    f.dibujar(&mut d);
+    f.centro = c;
+    f.dibujar(&mut d);
+    assert_eq!(d.capa().px(68, 48), ROJO);
+}
+
+#[test]
+fn historial_y_comparacion_de_bloques() {
+    let mut d = Documento::nuevo(256, 256, Some(BLANCO));
+    let mut h = Historial::nuevo("Nueva", &d);
+    let antes = d.clone();
+    let mut t = Trazo::nuevo(d.capa(), Tinta::Color(ROJO), dura(10.0));
+    t.hasta(d.capa_mut(), None, [32.0, 32.0]);
+    let distintos: Vec<_> = (0..16).filter(|&i| !d.mismo_bloque(&antes, i)).collect();
+    assert_eq!(distintos, vec![0], "solo cambia el bloque tocado");
+    h.registrar("Pincel", &d);
+    assert!(h.modificado());
+    d.agregar_capa();
+    assert!((0..16).all(|i| d.mismo_bloque(h.actual(), i)), "una capa vacia no cambia lo que se ve");
+    h.registrar("Capa", &d);
+    d = h.deshacer().unwrap();
+    assert_eq!((d.capas.len(), d.capa().px(32, 32)), (1, ROJO));
+    d = h.deshacer().unwrap();
+    assert_eq!(d.capa().px(32, 32), BLANCO);
+    assert!(h.deshacer().is_none() && !h.modificado());
+    d = h.rehacer().unwrap();
+    assert_eq!(d.capa().px(32, 32), ROJO);
+    h.registrar("Otra", &d);
+    assert!(h.rehacer().is_none());
+    // Con limite minimo solo quedan los dos ultimos estados.
+    h.limite = 0;
+    h.registrar("Mas", &d);
+    assert_eq!(h.pasos().len(), 2);
+    assert!(h.deshacer().is_some());
+}
+
+#[test]
+fn capas_y_geometria() {
+    let mut d = Documento::nuevo(70, 40, Some(BLANCO));
+    d.agregar_capa();
+    let m = Mascara::rect(70, 40, Area::new(0, 0, 10, 5));
+    figuras::rellenar(d.capa_mut(), &m, None, ROJO);
+    d.capa_mut().opacidad = 128;
+    let visto = d.componer().pixeles();
+    assert_eq!(visto[0], [255, 127, 127, 255]);
+    assert_eq!(d.color_en(0, 0), visto[0]);
+    let mut f = d.clone();
+    assert!(f.fusionar_abajo() && !f.fusionar_abajo());
+    assert_eq!(f.componer().pixeles(), visto);
+    let mut g = d.clone();
+    g.girar_derecha();
+    assert_eq!((g.w, g.h), (40, 70));
+    assert_eq!(g.color_en(39, 0), visto[0]);
+    assert_eq!(g.color_en(0, 0), BLANCO);
+    g.girar_izquierda();
+    assert_eq!(g.componer().pixeles(), visto);
+    g.voltear(true);
+    assert_eq!(g.color_en(69, 0), visto[0]);
+    g.voltear(true);
+    g.voltear(false);
+    g.voltear(false);
+    assert_eq!(g.componer().pixeles(), visto);
+    g.redimensionar(140, 80, false);
+    assert_eq!(g.color_en(19, 9), visto[0]);
+    g.redimensionar(70, 40, true);
+    assert_eq!((g.w, g.h), (70, 40));
+    d.seleccionar(m, Combinar::Reemplazar);
+    assert!(d.recortar_a_seleccion());
+    assert_eq!((d.w, d.h, d.color_en(9, 4)), (10, 5, visto[0]));
+}
+
+#[test]
+fn archivos() {
+    let dir = std::env::temp_dir().join(format!("lienzo-prueba-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut d = Documento::nuevo(90, 70, Some(BLANCO));
+    d.agregar_capa();
+    figuras::rellenar(d.capa_mut(), &Mascara::rect(90, 70, Area::new(5, 5, 70, 60)), None, [200, 10, 10, 90]);
+    d.capa_mut().mezcla = Mezcla::Multiplicar;
+    d.capa_mut().opacidad = 200;
+    d.capa_mut().nombre = "Tinta <&\"ñ\">".into();
+    d.duplicar_capa();
+    d.capa_mut().visible = false;
+    d.activa = 1;
+    let visto = d.componer().pixeles();
+    let ora = dir.join("a.ora");
+    archivo::guardar(&d, &ora).unwrap();
+    let e = archivo::abrir(&ora).unwrap();
+    assert_eq!((e.capas.len(), e.activa), (3, 1));
+    for (a, b) in d.capas.iter().zip(&e.capas) {
+        assert_eq!((&a.nombre, a.visible, a.opacidad, a.mezcla), (&b.nombre, b.visible, b.opacidad, b.mezcla));
+        assert_eq!(a.pixeles(), b.pixeles());
+    }
+    for ext in ["png", "bmp", "webp", "jpg", "gif"] {
+        let r = dir.join(format!("a.{ext}"));
+        archivo::guardar(&d, &r).unwrap();
+        let e = archivo::abrir(&r).unwrap_or_else(|x| panic!("{ext}: {x}"));
+        assert_eq!((e.w, e.h), (90, 70));
+        if ext == "png" || ext == "webp" {
+            assert_eq!(e.componer().pixeles(), visto);
+        }
+    }
+    assert!(archivo::guardar(&d, &dir.join("a.xyz")).is_err());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 6, "no quedan temporales");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn seleccion_compartida_no_se_copia() {
+    let mut d = Documento::nuevo(10, 10, None);
+    d.seleccionar(Mascara::nueva(10, 10, 255), Combinar::Reemplazar);
+    let e = d.clone();
+    assert!(Arc::ptr_eq(d.seleccion.as_ref().unwrap(), e.seleccion.as_ref().unwrap()));
+}

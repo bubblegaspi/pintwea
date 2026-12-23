@@ -1,0 +1,230 @@
+use crate::mezcla::{despremultiplicar, premultiplicar};
+use crate::{Area, Capa, Mascara, NADA, Px};
+use rayon::prelude::*;
+
+/// Desenfoque gaussiano (tres pasadas de caja, tarda lo mismo con cualquier radio).
+/// Los bordes repiten el ultimo pixel.
+pub fn gauss(v: &mut Vec<[f32; 4]>, w: usize, h: usize, sigma: f32) {
+    if sigma <= 0.0 || w == 0 || h == 0 {
+        return;
+    }
+    let radio = ((4.0 * sigma * sigma + 1.0).sqrt() - 1.0) / 2.0;
+    filas(v, w, radio);
+    let mut t = trasponer(v, w, h);
+    filas(&mut t, h, radio);
+    *v = trasponer(&t, h, w);
+}
+
+fn filas(v: &mut [[f32; 4]], w: usize, radio: f32) {
+    let m = radio.floor() as isize;
+    let f = radio - m as f32;
+    let k = 1.0 / (2.0 * radio + 1.0);
+    v.par_chunks_mut(w).for_each_init(
+        || vec![[0f32; 4]; w],
+        |tmp, fila| {
+            for _ in 0..3 {
+                tmp.copy_from_slice(fila);
+                let en = |i: isize| tmp[i.clamp(0, w as isize - 1) as usize];
+                let mut suma = [0f64; 4];
+                for i in -m..=m {
+                    let p = en(i);
+                    for c in 0..4 {
+                        suma[c] += p[c] as f64;
+                    }
+                }
+                for (i, sale) in fila.iter_mut().enumerate() {
+                    let i = i as isize;
+                    let (a, b, viejo) = (en(i - m - 1), en(i + m + 1), en(i - m));
+                    for c in 0..4 {
+                        sale[c] = (suma[c] as f32 + f * (a[c] + b[c])) * k;
+                        suma[c] += (b[c] - viejo[c]) as f64;
+                    }
+                }
+            }
+        },
+    );
+}
+
+fn trasponer(v: &[[f32; 4]], w: usize, h: usize) -> Vec<[f32; 4]> {
+    const B: usize = 32;
+    let mut r = vec![[0f32; 4]; v.len()];
+    r.par_chunks_mut(h * B).enumerate().for_each(|(j, franja)| {
+        let x0 = j * B;
+        for y0 in (0..h).step_by(B) {
+            for (dx, fila) in franja.chunks_mut(h).enumerate() {
+                for y in y0..(y0 + B).min(h) {
+                    fila[y] = v[y * w + x0 + dx];
+                }
+            }
+        }
+    });
+    r
+}
+
+/// Trozo de imagen con su posicion en el lienzo.
+pub struct Recorte {
+    pub area: Area,
+    pub pix: Vec<Px>,
+}
+
+impl Recorte {
+    #[inline]
+    pub fn en(&self, x: i32, y: i32) -> Px {
+        self.pix[(y - self.area.y0) as usize * self.area.ancho() + (x - self.area.x0) as usize]
+    }
+}
+
+/// Desenfoca solo `area`, leyendo el margen necesario alrededor.
+pub fn desenfocar(base: &Capa, area: Area, sigma: f32) -> Recorte {
+    let area = area.crecer((sigma * 3.0).ceil() as i32 + 2).cortar(base.area());
+    let mut v: Vec<_> = base.extraer(area).par_iter().map(|&p| premultiplicar(p)).collect();
+    gauss(&mut v, area.ancho(), area.alto(), sigma);
+    Recorte { area, pix: v.par_iter().map(|&p| despremultiplicar(p)).collect() }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Ajuste {
+    Desenfoque { radio: f32 },
+    Enfocar { radio: f32, cantidad: f32 },
+    Pixelar { lado: i32 },
+    /// Ambos de -100 a 100.
+    BrilloContraste { brillo: f32, contraste: f32 },
+    /// Tono en grados; saturacion y luz de -100 a 100.
+    TonoSaturacion { tono: f32, saturacion: f32, luz: f32 },
+    Invertir,
+    Grises,
+    Sepia,
+}
+
+impl Ajuste {
+    pub fn nombre(&self) -> &'static str {
+        match self {
+            Ajuste::Desenfoque { .. } => "Desenfoque gaussiano",
+            Ajuste::Enfocar { .. } => "Enfocar",
+            Ajuste::Pixelar { .. } => "Pixelar",
+            Ajuste::BrilloContraste { .. } => "Brillo y contraste",
+            Ajuste::TonoSaturacion { .. } => "Tono y saturación",
+            Ajuste::Invertir => "Invertir colores",
+            Ajuste::Grises => "Blanco y negro",
+            Ajuste::Sepia => "Sepia",
+        }
+    }
+
+    /// Escribe en `capa` el resultado de aplicar el ajuste a `base`.
+    pub fn aplicar(&self, capa: &mut Capa, base: &Capa, sel: Option<&Mascara>) {
+        capa.bloques.clone_from(&base.bloques);
+        let area = match sel {
+            Some(s) => match s.caja() {
+                Some(a) => a,
+                None => return,
+            },
+            None => base.area(),
+        };
+        let u8_ = |v: f32| (v + 0.5).clamp(0.0, 255.0) as u8;
+        let color = |f: &(dyn Fn([f32; 3]) -> [f32; 3] + Sync), p: Px| -> Px {
+            if p[3] == 0 {
+                return p;
+            }
+            let c = f([p[0] as f32, p[1] as f32, p[2] as f32]);
+            [u8_(c[0]), u8_(c[1]), u8_(c[2]), p[3]]
+        };
+        let gris = |c: [f32; 3]| 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+        match *self {
+            Ajuste::Desenfoque { radio } => {
+                // El radio que ve el usuario equivale a unas dos desviaciones.
+                let r = desenfocar(base, area, radio / 2.0);
+                capa.aplicar(base, area, sel, |x, y, _| r.en(x, y));
+            }
+            Ajuste::Enfocar { radio, cantidad } => {
+                let r = desenfocar(base, area, radio / 2.0);
+                let k = cantidad / 100.0;
+                capa.aplicar(base, area, sel, |x, y, p| {
+                    let b = r.en(x, y);
+                    let c = |i: usize| u8_(p[i] as f32 + (p[i] as f32 - b[i] as f32) * k);
+                    if p[3] == 0 || b[3] == 0 { p } else { [c(0), c(1), c(2), p[3]] }
+                });
+            }
+            Ajuste::Pixelar { lado } => {
+                let lado = lado.max(1);
+                let bw = (base.w as i32 + lado - 1) / lado;
+                let bh = (base.h as i32 + lado - 1) / lado;
+                let medias: Vec<Px> = (0..bw * bh)
+                    .into_par_iter()
+                    .map(|i| {
+                        let (x, y) = (i % bw * lado, i / bw * lado);
+                        let z = Area::new(x, y, x + lado, y + lado).cortar(base.area());
+                        let mut s = [0f32; 4];
+                        for y in z.y0..z.y1 {
+                            for x in z.x0..z.x1 {
+                                let p = premultiplicar(base.px(x, y));
+                                (0..4).for_each(|c| s[c] += p[c]);
+                            }
+                        }
+                        let n = (z.ancho() * z.alto()) as f32;
+                        despremultiplicar(s.map(|v| v / n))
+                    })
+                    .collect();
+                capa.aplicar(base, area, sel, |x, y, _| medias[(y / lado * bw + x / lado) as usize]);
+            }
+            Ajuste::BrilloContraste { brillo, contraste } => {
+                let k = if contraste >= 0.0 { 1.0 + contraste / 100.0 * 3.0 } else { 1.0 + contraste / 100.0 };
+                let f = move |c: [f32; 3]| c.map(|v| (v - 127.5) * k + 127.5 + brillo * 1.28);
+                capa.aplicar(base, area, sel, |_, _, p| color(&f, p));
+            }
+            Ajuste::TonoSaturacion { tono, saturacion, luz } => {
+                let f = move |c: [f32; 3]| {
+                    let (h, s, l) = a_hsl(c);
+                    let s = if saturacion > 0.0 { s * (1.0 + saturacion / 50.0) } else { s * (1.0 + saturacion / 100.0) };
+                    let c = de_hsl((h + tono).rem_euclid(360.0), s.min(1.0), l);
+                    let k = luz / 100.0;
+                    c.map(|v| if k >= 0.0 { v + (255.0 - v) * k } else { v * (1.0 + k) })
+                };
+                capa.aplicar(base, area, sel, |_, _, p| color(&f, p));
+            }
+            Ajuste::Invertir => {
+                capa.aplicar(base, area, sel, |_, _, p| {
+                    if p[3] == 0 { NADA } else { [255 - p[0], 255 - p[1], 255 - p[2], p[3]] }
+                });
+            }
+            Ajuste::Grises => capa.aplicar(base, area, sel, |_, _, p| color(&|c| [gris(c); 3], p)),
+            Ajuste::Sepia => {
+                capa.aplicar(base, area, sel, |_, _, p| {
+                    color(&|c| [gris(c) * 1.07, gris(c) * 0.87, gris(c) * 0.68], p)
+                });
+            }
+        }
+    }
+}
+
+fn a_hsl(c: [f32; 3]) -> (f32, f32, f32) {
+    let [r, g, b] = c.map(|v| v / 255.0);
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let (l, d) = ((max + min) / 2.0, max - min);
+    if d < 1e-6 {
+        return (0.0, 0.0, l);
+    }
+    let s = d / (1.0 - (2.0 * l - 1.0).abs());
+    let h = if max == r {
+        ((g - b) / d).rem_euclid(6.0)
+    } else if max == g {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    };
+    (h * 60.0, s, l)
+}
+
+fn de_hsl(h: f32, s: f32, l: f32) -> [f32; 3] {
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
+    let m = l - c / 2.0;
+    let v = match (h / 60.0) as i32 {
+        0 => [c, x, 0.0],
+        1 => [x, c, 0.0],
+        2 => [0.0, c, x],
+        3 => [0.0, x, c],
+        4 => [x, 0.0, c],
+        _ => [c, 0.0, x],
+    };
+    v.map(|v| (v + m) * 255.0)
+}

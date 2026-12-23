@@ -1,0 +1,14 @@
+[package]
+name = "lienzo"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+nucleo = { path = "../nucleo" }
+eframe = "0.38"
+rayon = "1.12"
+rfd = "0.18"
+arboard = { version = "3.7", features = ["wayland-data-control"] }
+
+[dev-dependencies]
+egui_kittest = { version = "0.38", features = ["wgpu", "eframe"] }

@@ -1,0 +1,12 @@
+[workspace]
+members = ["nucleo", "app"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+# Un solo perfil para todo (`cargo run --release`, `cargo test --release`): sin LTO y con
+# compilacion incremental, los cambios recompilan en segundos.
+[profile.release]
+incremental = true
