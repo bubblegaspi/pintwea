@@ -34,6 +34,8 @@ pub struct Vista {
     /// Punto de la imagen que esta en el centro de la zona visible.
     pub centro: [f32; 2],
     pub ajustar: bool,
+    /// Sigue ajustada a la ventana: si esta cambia de tamano, se vuelve a ajustar.
+    ajustada: bool,
     rect: Rect,
     ppp: f32,
     mostrado: Option<Documento>,
@@ -47,6 +49,7 @@ impl Vista {
             zoom: 1.0,
             centro: [0.0; 2],
             ajustar: true,
+            ajustada: false,
             rect: Rect::NOTHING,
             ppp: 1.0,
             mostrado: None,
@@ -92,6 +95,7 @@ impl Vista {
         let d = fijo.unwrap_or(self.rect.center()) - self.rect.center();
         let antes = self.escala();
         self.zoom = zoom.clamp(ZOOM_MIN, ZOOM_MAX);
+        self.ajustada = false;
         let k = 1.0 / antes - 1.0 / self.escala();
         self.centro = [self.centro[0] + d.x * k, self.centro[1] + d.y * k];
     }
@@ -112,18 +116,21 @@ impl Vista {
     }
 
     pub fn desplazar(&mut self, d: egui::Vec2) {
+        self.ajustada &= d == egui::Vec2::ZERO;
         let e = self.escala();
         self.centro = [self.centro[0] - d.x / e, self.centro[1] - d.y / e];
     }
 
     /// Llamar al empezar cada cuadro con la zona disponible.
     pub fn preparar(&mut self, rect: Rect, ppp: f32, doc: &Documento) {
+        self.ajustar |= self.ajustada && rect.size() != self.rect.size();
         (self.rect, self.ppp) = (rect, ppp);
         let (w, h) = (doc.w as f32, doc.h as f32);
         if std::mem::take(&mut self.ajustar) {
             let k = ((rect.width() - 40.0) / w).min((rect.height() - 40.0) / h) * ppp;
             self.zoom = k.clamp(ZOOM_MIN, 1.0);
             self.centro = [w / 2.0, h / 2.0];
+            self.ajustada = true;
         }
         // Se puede mover con libertad mientras quede un trozo de imagen a la vista.
         let limite = |c: f32, total: f32, hueco: f32| {

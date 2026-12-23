@@ -1304,18 +1304,13 @@ impl App {
             self.aviso = None;
         }
         ui.horizontal(|ui| {
-            match &self.aviso {
-                Some((s, _)) => {
-                    ui.colored_label(Color32::from_rgb(250, 200, 110), s);
-                    ui.ctx().request_repaint_after(Duration::from_secs(1));
-                }
-                None => _ = ui.add(egui::Label::new(RichText::new(self.herramienta.ayuda()).weak()).truncate()),
-            }
             let i = self.actual;
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let p = &mut self.pestanas[i];
                 let mut z = p.vista.zoom * 100.0;
-                let s = Slider::new(&mut z, 2.0..=6400.0).logarithmic(true).fixed_decimals(0).suffix(" %");
+                let s = Slider::new(&mut z, 2.0..=6400.0).logarithmic(true).suffix(" %");
+                // Con `fixed_decimals` redondearia el zoom aunque nadie lo toque.
+                let s = s.custom_formatter(|v, _| format!("{v:.0}"));
                 if ui.add(s).accessible_name("Zoom").changed() {
                     p.vista.poner_zoom(z / 100.0, None);
                 }
@@ -1337,6 +1332,17 @@ impl App {
                 if self.esperando > 0 {
                     ui.spinner();
                 }
+                // El texto va al final para que ocupe solo lo que sobra.
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    let texto = match &self.aviso {
+                        Some((s, _)) => {
+                            ui.ctx().request_repaint_after(Duration::from_secs(1));
+                            RichText::new(s).color(Color32::from_rgb(250, 200, 110))
+                        }
+                        None => RichText::new(self.herramienta.ayuda()).weak(),
+                    };
+                    ui.add(egui::Label::new(texto).truncate());
+                });
             });
         });
     }

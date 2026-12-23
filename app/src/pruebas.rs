@@ -832,3 +832,25 @@ fn soltar_imagenes_en_la_ventana() {
         assert_eq!((t.state().pestanas.len(), t.state_mut().p().doc.capas.len()), (pestanas, capas), "{boton}");
     }
 }
+
+#[test]
+fn se_reajusta_con_la_ventana_hasta_que_se_cambia_el_zoom() {
+    let mut t = abrir(1600, 900);
+    t.state_mut().herramienta = crate::herramientas::Herramienta::Mover;
+    t.run_steps(2);
+    let zoom = |t: &mut Harness<App>| t.state_mut().p().vista.zoom;
+    let grande = zoom(&mut t);
+    t.set_size(eframe::egui::vec2(900.0, 700.0));
+    t.run_steps(3);
+    let chica = zoom(&mut t);
+    assert!(chica < grande * 0.7, "{chica} {grande}");
+    // En la barra de estado el texto de ayuda deja sitio a los datos.
+    let ayuda = t.get_by_label_contains("Arrastra para mover").rect();
+    let datos = t.get_all_by_label("1600 × 900 px").map(|n| n.rect()).find(|r| r.top() > 600.0).unwrap();
+    assert!(ayuda.right() <= datos.left(), "{ayuda} {datos}");
+    captura(&mut t, "angosta");
+    t.state_mut().p().vista.poner_zoom(0.4, None);
+    t.set_size(eframe::egui::vec2(1280.0, 800.0));
+    t.run_steps(3);
+    assert_eq!(zoom(&mut t), 0.4);
+}
