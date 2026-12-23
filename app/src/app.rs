@@ -948,7 +948,7 @@ impl App {
                 ui.add(Slider::new(&mut op.diametro, 1.0..=500.0).logarithmic(true).fixed_decimals(0).suffix(" px"))
                     .labelled_by(l.id);
             }
-            if matches!(h, Herramienta::Pincel | Herramienta::Borrador | Herramienta::Clonar | Herramienta::Linea) {
+            if matches!(h, Herramienta::Pincel | Herramienta::Borrador | Herramienta::Clonar) {
                 let l = ui.label("Dureza");
                 ui.add_enabled(op.suavizado, Slider::new(&mut op.dureza, 0.0..=100.0).fixed_decimals(0).suffix(" %"))
                     .labelled_by(l.id);
@@ -983,6 +983,7 @@ impl App {
                     ui.selectable_value(&mut op.a_transparente, true, "Primario a transparente");
                 }
                 Herramienta::Figuras => crate::trazado::opciones(ui, op),
+                Herramienta::Linea => crate::trazado::opciones_linea(ui, op),
                 Herramienta::Mover => {
                     if let Some(f) = &self.pestanas[self.actual].flotante {
                         let t = |i: usize, n: usize| (f.escala[i].abs() * n as f32).round();
@@ -1645,6 +1646,8 @@ impl App {
                             ("Ctrl / Alt al seleccionar", "Sumar / restar"),
                             ("Mayús al arrastrar", "Proporción o ángulo fijo"),
                             ("Esc", "Cancelar o deseleccionar"),
+                            ("Enter", "Fijar la figura o línea"),
+                            ("Ctrl+clic (tampón)", "Elegir de dónde copiar"),
                             ("Ctrl+Z / Ctrl+Y", "Deshacer / rehacer"),
                             ("Ctrl+C / X / V", "Copiar, cortar, pegar en capa nueva"),
                             ("F11", "Pantalla completa"),

@@ -71,13 +71,6 @@ impl Trazo {
         self.segmento(capa, sel, a, p);
     }
 
-    /// Descarta lo pintado y deja solo la recta de `a` a `b` (herramienta linea).
-    pub fn recta(&mut self, capa: &mut Capa, sel: Option<&Mascara>, a: [f32; 2], b: [f32; 2]) {
-        capa.bloques.clone_from(&self.base.bloques);
-        self.cobertura.fill(None);
-        self.segmento(capa, sel, a, b);
-    }
-
     fn segmento(&mut self, capa: &mut Capa, sel: Option<&Mascara>, a: [f32; 2], b: [f32; 2]) {
         let r = (self.punta.diametro / 2.0).max(0.5);
         let fuera = r + 0.5;

@@ -21,6 +21,10 @@ Cada capa son bloques de 64×64 en `Arc`. Copiar el documento copia punteros, as
 historial solo ocupa lo que cambió, y la vista sabe qué redibujar comparando punteros (`Documento::mismo_bloque`).
 Los trazos pintan siempre sobre la capa original con la cobertura acumulada: repasar una zona no suma opacidad.
 
+Las figuras y líneas se guardan como geometría mientras no se fijan (`app/src/trazado.rs`) y se vuelven a dibujar
+desde ella en cada cambio (`nucleo/src/formas.rs`). El tampón de clonar copia de la capa como estaba antes del trazo
+y la distancia al origen se mantiene hasta elegir otro, como en Paint.NET.
+
 Arrastrar desde otros programas: winit no lo soporta en Wayland, así que `app/src/soltar.rs` escucha al compositor con
 su propia cola de eventos sobre la misma conexión. El portapapeles también lo maneja la app (`app/src/traer.rs`), porque
 egui solo entiende texto e imágenes, no archivos copiados.

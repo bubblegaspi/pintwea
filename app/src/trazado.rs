@@ -1,4 +1,4 @@
-//! Figuras: mientras no se fijan se pueden mover, estirar y girar, y siempre se vuelven a
+//! Figuras y lineas: mientras no se fijan se pueden mover, estirar y girar, y siempre se vuelven a
 //! dibujar desde su geometria. Se fijan al empezar otra, con Enter o al hacer otra cosa.
 use crate::herramientas::{Accion, Herramienta, Opciones};
 use crate::pestana::{Entorno, Pestana};
@@ -29,6 +29,8 @@ pub enum Asa {
     Crear,
     Cuerpo,
     Tirador(f32, f32),
+    /// Uno de los cuatro puntos de la linea: extremos y curva.
+    Punto(usize),
     Giro,
 }
 
@@ -63,7 +65,17 @@ fn punto(centro: [f32; 2], medio: [f32; 2], angulo: f32, u: f32, v: f32) -> [f32
 /// Estilo de la figura segun las opciones y los colores de ahora.
 fn estilo(ent: &Entorno, secundario: bool) -> Estilo {
     let op = ent.op;
-    let (a, b) = if secundario { (ent.secundario, ent.primario) } else { (ent.primario, ent.secundario) };
+    let (mut a, b) = if secundario { (ent.secundario, ent.primario) } else { (ent.primario, ent.secundario) };
+    if ent.herramienta == Herramienta::Linea {
+        a[3] = (a[3] as f32 * op.opacidad / 100.0).round() as u8;
+        return Estilo {
+            borde: Some(a),
+            relleno: None,
+            grosor: op.diametro,
+            patron: op.patron,
+            suavizado: op.suavizado,
+        };
+    }
     Estilo {
         borde: op.con_borde.then_some(a),
         // Solo relleno: usa el primario. Con borde y relleno: el relleno es el secundario.
@@ -76,8 +88,9 @@ fn estilo(ent: &Entorno, secundario: bool) -> Estilo {
 
 /// Pasa a la geometria las opciones que se pueden cambiar despues de dibujarla.
 fn aplicar_opciones(g: &mut Geometria, op: &Opciones) {
-    if let Geometria::Figura { tipo, radio, puntas, .. } = g {
-        (*tipo, *radio, *puntas) = (op.figura, op.radio, op.puntas);
+    match g {
+        Geometria::Figura { tipo, radio, puntas, .. } => (*tipo, *radio, *puntas) = (op.figura, op.radio, op.puntas),
+        Geometria::Linea { flechas, .. } => *flechas = op.flechas,
     }
 }
 
@@ -90,6 +103,45 @@ fn pegar(p: [f32; 2], tam: [usize; 2], margen: f32) -> ([f32; 2], Guias) {
         }
     }
     (q, guias)
+}
+
+/// Los extremos de una linea de grosor impar van en el centro del pixel, para que salga nitida.
+fn extremo(p: [f32; 2], grosor: f32) -> [f32; 2] {
+    if grosor.round() as i32 % 2 == 1 { p.map(|v| v.floor() + 0.5) } else { p.map(f32::round) }
+}
+
+/// `b` llevado a un multiplo de 15 grados visto desde `a`.
+pub fn angulo_fijo(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
+    let d = resta(b, a);
+    let paso = PI / 12.0;
+    let t = (d[1].atan2(d[0]) / paso).round() * paso;
+    suma(a, girado([d[0].hypot(d[1]), 0.0], t))
+}
+
+/// Si los puntos del medio estan a los tercios.
+fn es_recta(p: &[[f32; 2]; 4]) -> bool {
+    (1..3).all(|i| (0..2).all(|j| (p[0][j] + (p[3][j] - p[0][j]) * i as f32 / 3.0 - p[i][j]).abs() < 0.5))
+}
+
+fn distancia_segmento(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let (v, q) = (resta(b, a), resta(p, a));
+    let t = ((q[0] * v[0] + q[1] * v[1]) / (v[0] * v[0] + v[1] * v[1]).max(1e-6)).clamp(0.0, 1.0);
+    (q[0] - t * v[0]).hypot(q[1] - t * v[1])
+}
+
+/// Pega la caja que ocupan `puntos` (bordes o centro) a las lineas del lienzo, moviendolos.
+fn pegar_caja(puntos: &[[f32; 2]], tam: [usize; 2], margen: f32, ejes: [bool; 2]) -> ([f32; 2], Guias) {
+    let caja = formas::limites(puntos);
+    let (mut d, mut guias) = ([0.0; 2], [None; 2]);
+    for i in 0..2 {
+        let [a, b] = caja[i];
+        if ejes[i]
+            && let Some((c, l)) = iman::cercano(&[a, (a + b) / 2.0, b], &iman::lineas(tam[i]), margen)
+        {
+            (d[i], guias[i]) = (c, Some(l));
+        }
+    }
+    (d, guias)
 }
 
 impl Pestana {
@@ -105,14 +157,19 @@ impl Pestana {
             None => {
                 self.fijar_figura();
                 let base = self.doc.capa().clone();
-                let geo = Geometria::Figura {
-                    tipo: ent.op.figura,
-                    centro: p.map(f32::round),
-                    medio: [0.0; 2],
-                    angulo: 0.0,
-                    radio: ent.op.radio,
-                    puntas: ent.op.puntas,
-                    vertical: false,
+                let geo = if ent.herramienta == Herramienta::Linea {
+                    let a = extremo(p, ent.op.diametro);
+                    Geometria::recta(a, a, ent.op.flechas)
+                } else {
+                    Geometria::Figura {
+                        tipo: ent.op.figura,
+                        centro: p.map(f32::round),
+                        medio: [0.0; 2],
+                        angulo: 0.0,
+                        radio: ent.op.radio,
+                        puntas: ent.op.puntas,
+                        vertical: false,
+                    }
                 };
                 let estilo = estilo(ent, secundario);
                 let nueva = EnCurso { herramienta: ent.herramienta, base, geo, secundario, estilo, dibujado: None };
@@ -170,15 +227,8 @@ impl Pestana {
                 if iman && d != [0.0; 2] {
                     let esquinas = [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)]
                         .map(|(u, v)| punto(*centro, *medio, *angulo, u, v));
-                    let caja = formas::limites(&esquinas);
-                    for i in 0..2 {
-                        let [a, b] = caja[i];
-                        if ejes[i]
-                            && let Some((c, l)) = iman::cercano(&[a, (a + b) / 2.0, b], &iman::lineas(tam[i]), margen)
-                        {
-                            (centro[i], guias[i]) = (centro[i] + c, Some(l));
-                        }
-                    }
+                    let (c, lineas) = pegar_caja(&esquinas, tam, margen, ejes);
+                    (*centro, *guias) = (suma(*centro, c), lineas);
                 }
             }
             (Geometria::Figura { centro, medio, angulo, .. }, Asa::Tirador(u, v)) => {
@@ -225,7 +275,65 @@ impl Pestana {
                 }
                 *angulo = a;
             }
-            (Geometria::Linea { .. }, _) => {}
+            (Geometria::Linea { puntos, .. }, Asa::Crear | Asa::Punto(0 | 3)) => {
+                let (i, fijo) = if *asa == Asa::Punto(0) { (0, puntos[3]) } else { (3, puntos[0]) };
+                let mut q = if *asa == Asa::Crear { p } else { suma(puntos[i], d) };
+                let recta = *asa == Asa::Crear || es_recta(puntos);
+                let fijo = if *asa == Asa::Crear {
+                    let a = if iman { pegar(*inicio, tam, margen).0 } else { *inicio };
+                    extremo(a, ent.op.diametro)
+                } else {
+                    fijo
+                };
+                if mods.shift {
+                    q = angulo_fijo(fijo, q);
+                } else {
+                    if iman {
+                        (q, *guias) = pegar(q, tam, margen);
+                    }
+                    q = extremo(q, ent.op.diametro);
+                }
+                if *asa == Asa::Crear {
+                    puntos[0] = fijo;
+                }
+                puntos[i] = q;
+                if recta {
+                    let Geometria::Linea { puntos: nuevos, .. } = Geometria::recta(puntos[0], puntos[3], [false; 2])
+                    else {
+                        unreachable!()
+                    };
+                    *puntos = nuevos;
+                }
+            }
+            (Geometria::Linea { puntos, .. }, Asa::Punto(i)) => puntos[i] = suma(puntos[i], d),
+            (Geometria::Linea { puntos, .. }, Asa::Cuerpo) => {
+                let mut d = d.map(f32::round);
+                if mods.shift {
+                    d[if d[0].abs() < d[1].abs() { 0 } else { 1 }] = 0.0;
+                }
+                puntos.iter_mut().for_each(|q| *q = suma(*q, d));
+                if iman && d != [0.0; 2] {
+                    let (c, lineas) = pegar_caja(puntos, tam, margen, [true; 2]);
+                    puntos.iter_mut().for_each(|q| *q = suma(*q, c));
+                    *guias = lineas;
+                }
+            }
+            (Geometria::Linea { puntos, .. }, Asa::Giro) => {
+                let caja = formas::limites(puntos);
+                let c = [(caja[0][0] + caja[0][1]) / 2.0, (caja[1][0] + caja[1][1]) / 2.0];
+                let ang = |q: [f32; 2]| (q[1] - c[1]).atan2(q[0] - c[0]);
+                let mut giro = ang(p) - ang(*inicio);
+                // El iman va sobre el angulo de la recta entre los extremos.
+                let base = (puntos[3][1] - puntos[0][1]).atan2(puntos[3][0] - puntos[0][0]);
+                if mods.shift {
+                    let paso = PI / 12.0;
+                    giro = ((base + giro) / paso).round() * paso - base;
+                } else if iman {
+                    giro = iman::angulo(base + giro) - base;
+                }
+                puntos.iter_mut().for_each(|q| *q = suma(c, girado(resta(*q, c), giro)));
+            }
+            _ => {}
         }
         f.geo = g;
     }
@@ -322,7 +430,21 @@ impl Pestana {
                 v.push((Asa::Giro, arriba + d * 24.0));
                 v
             }
-            Geometria::Linea { .. } => vec![],
+            Geometria::Linea { puntos, .. } => {
+                let mut v: Vec<_> =
+                    puntos.iter().enumerate().map(|(i, &p)| (Asa::Punto(i), self.vista.a_pantalla(p))).collect();
+                // El de giro sale de costado desde la mitad de la curva.
+                let camino = f.geo.camino();
+                let medio = if camino.len() > 2 {
+                    camino[camino.len() / 2]
+                } else {
+                    [(puntos[0][0] + puntos[3][0]) / 2.0, (puntos[0][1] + puntos[3][1]) / 2.0]
+                };
+                let d = v[3].1 - v[0].1;
+                let n = if d.length() > 0.1 { vec2(d.y, -d.x).normalized() } else { vec2(0.0, -1.0) };
+                v.push((Asa::Giro, self.vista.a_pantalla(medio) + n * 24.0));
+                v
+            }
         }
     }
 
@@ -341,7 +463,11 @@ impl Pestana {
                 let m = margen.max(f.estilo.grosor / 2.0);
                 (q[0].abs() <= medio[0].abs() + m && q[1].abs() <= medio[1].abs() + m).then_some(Asa::Cuerpo)
             }
-            Geometria::Linea { .. } => None,
+            Geometria::Linea { .. } => {
+                let m = (margen * 1.5).max(f.estilo.grosor / 2.0);
+                let camino = f.geo.camino();
+                camino.windows(2).any(|w| distancia_segmento(p, w[0], w[1]) <= m).then_some(Asa::Cuerpo)
+            }
         }
     }
 
@@ -357,13 +483,24 @@ impl Pestana {
             doble(vec![asas[1].1, asas[8].1]);
         }
         for (a, c) in asas {
-            if a == Asa::Giro {
+            if matches!(a, Asa::Punto(1 | 2)) {
+                p.circle(c, 4.0, acento, Stroke::new(1.5, Color32::WHITE));
+            } else if a == Asa::Giro {
                 p.circle(c, 5.0, Color32::WHITE, Stroke::new(1.5, acento));
             } else {
                 let r = Rect::from_center_size(c, vec2(8.0, 8.0));
                 p.rect(r, 1.5, Color32::WHITE, Stroke::new(1.5, acento), StrokeKind::Inside);
             }
         }
+    }
+
+    /// Angulo que se muestra mientras se gira.
+    pub fn angulo_figura(&self) -> Option<f32> {
+        let Some(Accion::Figura { asa: Asa::Giro, .. }) = self.accion else { return None };
+        Some(match self.figura.as_ref()?.geo {
+            Geometria::Figura { angulo, .. } => angulo,
+            Geometria::Linea { puntos: p, .. } => (p[3][1] - p[0][1]).atan2(p[3][0] - p[0][0]),
+        })
     }
 
     /// Cursor segun lo que hay debajo, con la herramienta de figuras.
@@ -373,7 +510,7 @@ impl Pestana {
             _ => self.que_asa(pos),
         };
         match asa {
-            Some(Asa::Cuerpo) => CursorIcon::Move,
+            Some(Asa::Cuerpo | Asa::Punto(_)) => CursorIcon::Move,
             Some(Asa::Giro) => CursorIcon::Alias,
             Some(Asa::Tirador(0.0, _)) => CursorIcon::ResizeVertical,
             Some(Asa::Tirador(_, 0.0)) => CursorIcon::ResizeHorizontal,
@@ -448,6 +585,21 @@ fn lista<T: Copy + PartialEq>(ui: &mut Ui, nombre: &str, v: &mut T, todos: &[T],
         }
     });
     r.response.labelled_by(l.id);
+}
+
+fn punta(flecha: bool) -> &'static str {
+    if flecha { "Flecha" } else { "Sin punta" }
+}
+
+pub fn opciones_linea(ui: &mut Ui, op: &mut Opciones) {
+    grosor(ui, &mut op.diametro);
+    let l = ui.label("Opacidad");
+    ui.add(Slider::new(&mut op.opacidad, 1.0..=100.0).fixed_decimals(0).suffix(" %")).labelled_by(l.id);
+    ui.separator();
+    lista(ui, "Trazo", &mut op.patron, &Patron::TODOS, Patron::nombre);
+    lista(ui, "Inicio", &mut op.flechas[0], &[false, true], punta);
+    lista(ui, "Fin", &mut op.flechas[1], &[false, true], punta);
+    ui.checkbox(&mut op.suavizado, "Suavizar borde");
 }
 
 pub fn opciones(ui: &mut Ui, op: &mut Opciones) {

@@ -234,3 +234,60 @@ fn galeria_de_figuras() {
     arrastrar(&mut t, &[(200.0, 120.0), (700.0, 460.0)]);
     captura(&mut t, "figuras-grande");
 }
+
+fn linea() -> Harness<'static, App> {
+    let mut t = figuras();
+    tecla(&mut t, Modifiers::NONE, Key::O);
+    assert_eq!(t.state().herramienta, H::Linea);
+    t
+}
+
+fn elegir_lista(t: &mut Harness<App>, lista: &str, opcion: &str) {
+    t.get_by_role_and_label(eframe::egui::accesskit::Role::ComboBox, lista).click();
+    t.run_steps(3);
+    t.get_by_label(opcion).click();
+    t.run_steps(3);
+}
+
+#[test]
+fn linea_con_curva_y_puntas() {
+    let mut t = linea();
+    arrastrar(&mut t, &[(50.0, 150.0), (350.0, 150.0)]);
+    assert_eq!((px(&t, 200, 150), px(&t, 200, 120)), (ROJO, BLANCO));
+    assert_eq!(pasos(&mut t).len(), 1);
+    // Los puntos del medio la curvan.
+    arrastrar(&mut t, &[(150.0, 150.0), (150.0, 60.0)]);
+    arrastrar(&mut t, &[(250.0, 150.0), (250.0, 60.0)]);
+    assert_eq!((px(&t, 200, 150), px(&t, 150, 60)), (BLANCO, ROJO));
+    captura(&mut t, "linea-curva");
+    // El extremo se mueve sin deshacer la curva.
+    arrastrar(&mut t, &[(350.0, 150.0), (350.0, 200.0)]);
+    assert_eq!((px(&t, 150, 60), px(&t, 350, 199)), (ROJO, ROJO));
+    // Puntas y rayas en vivo.
+    let rojos = |t: &mut Harness<App>| t.state_mut().p().doc.capa().pixeles().iter().filter(|p| **p == ROJO).count();
+    let liso = rojos(&mut t);
+    elegir_lista(&mut t, "Fin", "Flecha");
+    assert!(rojos(&mut t) > liso, "la punta agrega color");
+    elegir_lista(&mut t, "Trazo", "Rayas");
+    assert!(rojos(&mut t) < liso * 8 / 10);
+    captura(&mut t, "linea-rayas");
+    tecla(&mut t, Modifiers::NONE, Key::Enter);
+    assert_eq!(pasos(&mut t), ["Nueva imagen", "Línea"]);
+    assert!(rojos(&mut t) > liso / 3, "queda fija en la capa");
+}
+
+#[test]
+fn linea_con_mayus_opacidad_y_escape() {
+    let mut t = linea();
+    t.state_mut().op.opacidad = 50.0;
+    arrastrar_con(&mut t, &[(50.0, 50.0), (250.0, 56.0)], PointerButton::Primary, Modifiers::SHIFT);
+    let c = px(&t, 150, 50);
+    assert!(c[0] == 255 && c[1].abs_diff(127) < 3, "horizontal y a media opacidad: {c:?}");
+    tecla(&mut t, Modifiers::NONE, Key::Escape);
+    assert_eq!((px(&t, 150, 50), pasos(&mut t).len()), (BLANCO, 1));
+    // Arrastrando la linea entre los puntos, se mueve entera.
+    arrastrar(&mut t, &[(50.0, 100.0), (350.0, 100.0)]);
+    arrastrar(&mut t, &[(200.0, 100.0), (200.0, 180.0)]);
+    assert_eq!((px(&t, 200, 100), px(&t, 60, 100)), (BLANCO, BLANCO));
+    assert_ne!(px(&t, 60, 180), BLANCO);
+}

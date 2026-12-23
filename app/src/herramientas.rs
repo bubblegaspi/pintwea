@@ -103,7 +103,7 @@ impl Herramienta {
             Degradado => "Arrastra desde donde empieza hasta donde termina el degradado.",
             Clonar => "Ctrl+clic elige de dónde copiar; después pinta. [ y ] cambian el tamaño.",
             Cuentagotas => "Clic izquierdo o derecho para tomar el color primario o secundario.",
-            Linea => "Arrastra para trazar una recta. Mayús fija el ángulo.",
+            Linea => "Arrastra para trazar; después los puntos del medio la curvan. Mayús fija el ángulo.",
             Figuras => "Arrastra para dibujar. Mayús mantiene la proporción.",
         }
     }
@@ -118,7 +118,7 @@ impl Herramienta {
 
     /// Herramientas con punta redonda de tamano ajustable.
     pub fn es_pincel(self) -> bool {
-        matches!(self, Pincel | Borrador | Difuminar | Clonar | Linea)
+        matches!(self, Pincel | Borrador | Difuminar | Clonar)
     }
 }
 
@@ -136,10 +136,6 @@ pub enum Accion {
         trazo: Trazo,
         lapiz: bool,
         nombre: &'static str,
-    },
-    Linea {
-        trazo: Trazo,
-        desde: [f32; 2],
     },
     /// Se arrastra algo de la figura sin fijar (ver `trazado`).
     Figura {
@@ -199,6 +195,8 @@ pub struct Opciones {
     /// De las esquinas redondeadas.
     pub radio: f32,
     pub puntas: u32,
+    /// Punta de flecha al principio y al final de la linea.
+    pub flechas: [bool; 2],
     /// Ajustar a bordes y angulos al mover y transformar.
     pub iman: bool,
 }
@@ -224,6 +222,7 @@ impl Default for Opciones {
             patron: Default::default(),
             radio: 20.0,
             puntas: 5,
+            flechas: [false; 2],
             iman: true,
         }
     }

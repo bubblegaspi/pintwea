@@ -372,11 +372,7 @@ impl Pestana {
                 trazo.lapiz(self.doc.capa_mut(), sel.as_deref(), p);
                 self.accion = Some(Accion::Trazo { trazo, lapiz: true, nombre: h.nombre() });
             }
-            H::Linea => {
-                let trazo = Trazo::nuevo(self.doc.capa(), Tinta::Color(color), punta);
-                self.accion = Some(Accion::Linea { trazo, desde: p });
-            }
-            H::Figuras => {
+            H::Linea | H::Figuras => {
                 self.empezar_figura(p, pos, sec, ent);
                 sal.usado = true;
             }
@@ -427,17 +423,13 @@ impl Pestana {
         match accion {
             Accion::Trazo { trazo, lapiz: false, .. } => trazo.hasta(self.doc.capa_mut(), sel, p),
             Accion::Trazo { trazo, .. } => trazo.lapiz(self.doc.capa_mut(), sel, p),
-            Accion::Linea { trazo, desde } => {
-                let q = if mods.shift { angulo_fijo(*desde, p) } else { p };
-                trazo.recta(self.doc.capa_mut(), sel, *desde, q);
-            }
             Accion::Figura { .. } => {}
             Accion::Degradado { base, desde, secundario } => {
                 let (mut c0, mut c1) = (ent.primario, if ent.op.a_transparente { NADA } else { ent.secundario });
                 if *secundario {
                     std::mem::swap(&mut c0, &mut c1);
                 }
-                let hasta = if mods.shift { angulo_fijo(*desde, p) } else { p };
+                let hasta = if mods.shift { crate::trazado::angulo_fijo(*desde, p) } else { p };
                 let g = Degradado { desde: *desde, hasta, radial: ent.op.radial, c0, c1 };
                 figuras::degradado(self.doc.capa_mut(), base, sel, g);
             }
@@ -529,7 +521,6 @@ impl Pestana {
         }
         match self.accion.take() {
             Some(Accion::Trazo { nombre, .. }) => self.registrar(nombre),
-            Some(Accion::Linea { .. }) => self.registrar("Línea"),
             Some(Accion::Degradado { desde, base, .. }) => {
                 if (p[0] - desde[0]).hypot(p[1] - desde[1]) < 1.0 {
                     self.doc.capa_mut().bloques = base.bloques;
@@ -660,6 +651,9 @@ impl Pestana {
         if let (Some(Accion::Mover { agarre: Agarre::Giro, .. }), Some(f)) = (&self.accion, &self.flotante) {
             etiqueta_angulo(p, pos, f.angulo);
         }
+        if let Some(a) = self.angulo_figura() {
+            etiqueta_angulo(p, pos, a);
+        }
         let mano = ent.herramienta == Herramienta::Mano || ui.input(|i| i.key_down(Key::Space));
         let icono = if matches!(self.accion, Some(Accion::Mano)) {
             CursorIcon::Grabbing
@@ -751,15 +745,6 @@ fn cuadrado(a: [f32; 2], p: [f32; 2]) -> [f32; 2] {
     let d = [p[0] - a[0], p[1] - a[1]];
     let l = d[0].abs().max(d[1].abs());
     [a[0] + l.copysign(d[0]), a[1] + l.copysign(d[1])]
-}
-
-/// Ajusta la recta a multiplos de 15 grados.
-fn angulo_fijo(a: [f32; 2], p: [f32; 2]) -> [f32; 2] {
-    let d = [p[0] - a[0], p[1] - a[1]];
-    let paso = std::f32::consts::PI / 12.0;
-    let t = (d[1].atan2(d[0]) / paso).round() * paso;
-    let l = d[0].hypot(d[1]);
-    [a[0] + l * t.cos(), a[1] + l * t.sin()]
 }
 
 /// Reduce una imagen de `w` x `h` para que entre en `caja`, promediando 3 x 3 muestras por punto.
