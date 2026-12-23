@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
-const ACENTO: Color32 = Color32::from_rgb(58, 123, 213);
+const ACENTO: Color32 = Color32::from_rgb(0, 103, 192);
 const EXTENSIONES: [&str; 7] = ["png", "jpg", "jpeg", "ora", "webp", "bmp", "gif"];
 
 /// Resultados que llegan de los hilos de archivos, para no congelar la ventana.
@@ -1461,17 +1461,31 @@ fn estilo(ctx: &egui::Context) {
         s.spacing.button_padding = vec2(8.0, 4.0);
         s.spacing.slider_width = 110.0;
         let v = &mut s.visuals;
-        v.panel_fill = Color32::from_rgb(38, 40, 46);
-        v.window_fill = Color32::from_rgb(44, 46, 53);
-        v.extreme_bg_color = Color32::from_rgb(26, 27, 31);
+        // Grises sin tinte: un fondo con color engana al elegir colores.
+        let g = Color32::from_gray;
+        v.panel_fill = g(43);
+        v.window_fill = g(50);
+        v.window_stroke = Stroke::new(1.0, g(78));
+        v.extreme_bg_color = g(30);
+        v.faint_bg_color = g(48);
         v.selection.bg_fill = ACENTO;
         v.selection.stroke = Stroke::new(1.0, Color32::WHITE);
-        v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(56, 59, 67));
-        v.widgets.noninteractive.fg_stroke.color = Color32::from_gray(205);
-        v.widgets.inactive.fg_stroke.color = Color32::from_gray(215);
-        v.widgets.inactive.weak_bg_fill = Color32::from_rgb(56, 59, 67);
-        v.widgets.inactive.bg_fill = Color32::from_rgb(62, 65, 74);
-        v.widgets.hovered.weak_bg_fill = Color32::from_rgb(68, 72, 82);
+        v.window_corner_radius = 4.into();
+        v.menu_corner_radius = 4.into();
+        let w = &mut v.widgets;
+        for (e, relleno, borde, texto) in [
+            (&mut w.noninteractive, g(43), g(66), g(210)),
+            (&mut w.inactive, g(62), g(62), g(222)),
+            (&mut w.hovered, g(76), g(104), g(245)),
+            (&mut w.active, g(90), g(125), g(255)),
+            (&mut w.open, g(70), g(96), g(245)),
+        ] {
+            e.weak_bg_fill = relleno;
+            e.bg_fill = relleno;
+            e.bg_stroke = Stroke::new(1.0, borde);
+            e.fg_stroke.color = texto;
+            e.corner_radius = 3.into();
+        }
         v.slider_trailing_fill = true;
         v.popup_shadow = egui::Shadow::NONE;
         v.window_shadow = egui::Shadow::NONE;
