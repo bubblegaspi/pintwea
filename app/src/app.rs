@@ -464,8 +464,8 @@ impl App {
             Orden::CapaFusionar => self.p().editar("Fusionar hacia abajo", |d| d.fusionar_abajo()),
             Orden::CapaSubir => self.p().editar("Subir capa", |d| d.mover_capa(d.activa, d.activa + 1)),
             Orden::CapaBajar => self.p().editar("Bajar capa", |d| d.activa > 0 && d.mover_capa(d.activa, d.activa - 1)),
-            Orden::CapaVoltearH => self.p().editar("Voltear capa", |d| voltear_capa(d, true)),
-            Orden::CapaVoltearV => self.p().editar("Voltear capa", |d| voltear_capa(d, false)),
+            Orden::CapaVoltearH => self.p().editar("Voltear capa horizontal", |d| voltear_capa(d, true)),
+            Orden::CapaVoltearV => self.p().editar("Voltear capa vertical", |d| voltear_capa(d, false)),
             Orden::Ajustar(a @ (Ajuste::Invertir | Ajuste::Grises | Ajuste::Sepia)) => {
                 self.p().editar(a.nombre(), |d| {
                     let (base, sel) = (d.capa().clone(), d.seleccion.clone());
@@ -1026,19 +1026,29 @@ impl App {
         let p = &mut self.pestanas[self.actual];
         let mut ir = None;
         let pos = p.hist.pos();
-        egui::ScrollArea::vertical().id_salt("historial").auto_shrink([false, false]).stick_to_bottom(true).show(
-            ui,
-            |ui| {
-                ui.spacing_mut().item_spacing.y = 1.0;
-                for (i, paso) in p.hist.pasos().iter().enumerate() {
-                    let t = RichText::new(&paso.nombre);
-                    let t = if i > pos { t.weak().italics() } else { t };
-                    if ui.selectable_label(i == pos, t).clicked() {
-                        ir = Some(i);
-                    }
+        let lista = egui::ScrollArea::vertical().id_salt("historial").auto_shrink([false, false]).stick_to_bottom(true);
+        lista.show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            for (i, paso) in p.hist.pasos().iter().enumerate() {
+                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
+                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, i == pos, &paso.nombre));
+                let v = ui.style().interact_selectable(&resp, i == pos);
+                if i == pos || resp.hovered() {
+                    ui.painter().rect_filled(r, 3.0, v.weak_bg_fill);
                 }
-            },
-        );
+                // Lo que quedo por delante al deshacer se ve apagado.
+                let c = if i > pos { v.text_color().gamma_multiply(0.45) } else { v.text_color() };
+                let icono = Rect::from_center_size(r.left_center() + vec2(14.0, 0.0), vec2(16.0, 16.0));
+                let g = iconos::de_paso(&paso.nombre).unwrap_or(iconos::Glifo::Efecto);
+                iconos::glifo(ui.painter(), icono, g, c);
+                let lapiz = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
+                let (lugar, fuente) = (r.left_center() + vec2(30.0, 0.0), egui::FontId::proportional(13.5));
+                lapiz.text(lugar, egui::Align2::LEFT_CENTER, &paso.nombre, fuente, c);
+                if resp.clicked() {
+                    ir = Some(i);
+                }
+            }
+        });
         if let Some(i) = ir {
             p.viajar(|h| Some(h.ir_a(i)));
         }

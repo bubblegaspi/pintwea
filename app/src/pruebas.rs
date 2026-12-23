@@ -380,6 +380,16 @@ fn recorrer_toda_la_interfaz() {
         orden(&mut t, o);
         t.state_mut().dialogo = None;
     }
+    t.set_size(vec2(1280.0, 1500.0));
+    t.run_steps(3);
+    captura(&mut t, "historial");
+    t.set_size(vec2(1280.0, 800.0));
+    t.run_steps(3);
+    let nombres: Vec<String> = t.state_mut().p().hist.pasos().iter().map(|p| p.nombre.clone()).collect();
+    assert!(nombres.len() > 30);
+    for n in nombres {
+        assert!(crate::iconos::de_paso(&n).is_some(), "«{n}» no tiene icono propio");
+    }
     while t.state_mut().p().hist.pos() > 0 {
         orden(&mut t, Deshacer);
     }

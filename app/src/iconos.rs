@@ -137,3 +137,227 @@ pub fn ojo(p: &Painter, r: Rect, abierto: bool, c: Color32) {
         p.circle_filled(q(10.0, 10.0), 2.4 * k, c);
     }
 }
+
+/// Dibujos para los pasos del historial que no son de una herramienta.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Glifo {
+    De(Herramienta),
+    Pagina,
+    Carpeta,
+    Pegar,
+    Tijera,
+    Escalar,
+    Girar { derecha: bool },
+    Voltear { horizontal: bool },
+    Recortar,
+    Medidas,
+    SelNada,
+    SelInvertida,
+    SelSuave,
+    Capa(Marca),
+    Ojo(bool),
+    Opacidad,
+    Mezcla,
+    Nombre,
+    Ajuste,
+    Efecto,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Marca {
+    Mas,
+    Menos,
+    Doble,
+    Arriba,
+    Abajo,
+    Fusion,
+}
+
+/// Icono de un paso del historial segun su nombre.
+pub fn de_paso(nombre: &str) -> Option<Glifo> {
+    use Glifo::*;
+    if let Some(h) = Herramienta::TODAS.into_iter().find(|h| h.nombre() == nombre) {
+        return Some(De(h));
+    }
+    Some(match nombre {
+        "Nueva imagen" => Pagina,
+        "Abrir" => Carpeta,
+        "Pegar" => Pegar,
+        "Cortar" => Tijera,
+        "Mover" => De(Herramienta::Mover),
+        "Escalar" => Escalar,
+        "Girar" | "Girar 90° a la derecha" => Girar { derecha: true },
+        "Girar 90° a la izquierda" => Girar { derecha: false },
+        "Voltear horizontal" | "Voltear capa horizontal" => Voltear { horizontal: true },
+        "Voltear vertical" | "Voltear capa vertical" => Voltear { horizontal: false },
+        "Recortar" => Recortar,
+        "Cambiar tamaño" | "Tamaño del lienzo" => Medidas,
+        "Seleccionar todo" => De(Herramienta::SelRect),
+        "Deseleccionar" => SelNada,
+        "Invertir selección" => SelInvertida,
+        "Difuminar borde" => SelSuave,
+        "Borrar selección" => De(Herramienta::Borrador),
+        "Rellenar" => De(Herramienta::Bote),
+        "Capa nueva" => Capa(Marca::Mas),
+        "Eliminar capa" => Capa(Marca::Menos),
+        "Duplicar capa" => Capa(Marca::Doble),
+        "Subir capa" => Capa(Marca::Arriba),
+        "Bajar capa" => Capa(Marca::Abajo),
+        "Fusionar hacia abajo" | "Aplanar" => Capa(Marca::Fusion),
+        "Mostrar capa" => Ojo(true),
+        "Ocultar capa" => Ojo(false),
+        "Opacidad de capa" => Opacidad,
+        "Modo de mezcla" => Mezcla,
+        "Renombrar capa" => Nombre,
+        "Brillo y contraste" | "Tono y saturación" | "Blanco y negro" | "Sepia" | "Invertir colores" => Ajuste,
+        _ => return None,
+    })
+}
+
+pub fn glifo(p: &Painter, r: Rect, g: Glifo, c: Color32) {
+    let k = r.width() / 20.0;
+    let q = |x: f32, y: f32| r.min + vec2(x, y) * k;
+    let s = Stroke::new(1.5 * k.max(0.8), c);
+    let suave = c.gamma_multiply(0.35);
+    let linea = |v: &[(f32, f32)]| {
+        p.add(Shape::line(v.iter().map(|a| q(a.0, a.1)).collect(), s));
+    };
+    let cerrada = |v: &[(f32, f32)], relleno: Color32| {
+        p.add(Shape::convex_polygon(v.iter().map(|a| q(a.0, a.1)).collect(), relleno, s));
+    };
+    let punteada = |v: &[(f32, f32)]| {
+        p.extend(Shape::dashed_line(&v.iter().map(|a| q(a.0, a.1)).collect::<Vec<_>>(), s, 2.6 * k, 2.0 * k));
+    };
+    let arco = |cx: f32, cy: f32, radio: f32, a: f32, b: f32| -> Vec<(f32, f32)> {
+        (0..=20)
+            .map(|i| (a + (b - a) * i as f32 / 20.0).to_radians())
+            .map(|t| (cx + radio * t.cos(), cy + radio * t.sin()))
+            .collect()
+    };
+    const MARCO: [(f32, f32); 5] = [(3.0, 4.0), (17.0, 4.0), (17.0, 16.0), (3.0, 16.0), (3.0, 4.0)];
+    match g {
+        Glifo::De(h) => herramienta(p, r, h, c),
+        Glifo::Pagina => {
+            cerrada(&[(4.5, 2.5), (11.5, 2.5), (15.5, 6.5), (15.5, 17.5), (4.5, 17.5)], suave);
+            linea(&[(11.5, 2.5), (11.5, 6.5), (15.5, 6.5)]);
+        }
+        Glifo::Carpeta => {
+            linea(&[(2.5, 15.5), (2.5, 4.5), (8.0, 4.5), (10.0, 6.5), (16.0, 6.5), (16.0, 9.0)]);
+            cerrada(&[(5.0, 9.0), (18.0, 9.0), (15.5, 15.5), (2.5, 15.5)], suave);
+        }
+        Glifo::Pegar => {
+            cerrada(&[(4.0, 4.0), (16.0, 4.0), (16.0, 17.5), (4.0, 17.5)], suave);
+            p.rect_filled(Rect::from_min_max(q(7.0, 2.0), q(13.0, 6.0)), k, c);
+        }
+        Glifo::Tijera => {
+            linea(&[(4.5, 2.5), (12.5, 13.5)]);
+            linea(&[(15.5, 2.5), (7.5, 13.5)]);
+            p.circle_stroke(q(5.8, 15.3), 2.3 * k, s);
+            p.circle_stroke(q(14.2, 15.3), 2.3 * k, s);
+        }
+        Glifo::Escalar => {
+            linea(&[(4.0, 16.0), (16.0, 4.0)]);
+            linea(&[(10.5, 3.5), (16.5, 3.5), (16.5, 9.5)]);
+            linea(&[(9.5, 16.5), (3.5, 16.5), (3.5, 10.5)]);
+        }
+        Glifo::Girar { derecha } => {
+            let x = |v: f32| if derecha { v } else { 20.0 - v };
+            linea(&arco(10.0, 10.5, 6.5, -20.0, -290.0).iter().map(|a| (x(a.0), a.1)).collect::<Vec<_>>());
+            linea(&[(x(17.5), 3.5), (x(16.3), 8.6), (x(11.3), 7.2)]);
+        }
+        Glifo::Voltear { horizontal } => {
+            let t = |x: f32, y: f32| if horizontal { (x, y) } else { (y, x) };
+            punteada(&[t(10.0, 2.0), t(10.0, 18.0)]);
+            cerrada(&[t(7.5, 5.0), t(7.5, 15.0), t(2.0, 15.0)], suave);
+            cerrada(&[t(12.5, 5.0), t(12.5, 15.0), t(18.0, 15.0)], Color32::TRANSPARENT);
+        }
+        Glifo::Recortar => {
+            linea(&[(5.5, 2.0), (5.5, 14.5), (18.0, 14.5)]);
+            linea(&[(2.0, 5.5), (14.5, 5.5), (14.5, 18.0)]);
+        }
+        Glifo::Medidas => {
+            linea(&MARCO);
+            cerrada(&[(3.0, 10.0), (10.0, 10.0), (10.0, 16.0), (3.0, 16.0)], suave);
+            linea(&[(11.5, 8.5), (14.5, 6.0)]);
+        }
+        Glifo::SelNada => {
+            punteada(&MARCO);
+            linea(&[(7.0, 7.0), (13.0, 13.0)]);
+            linea(&[(13.0, 7.0), (7.0, 13.0)]);
+        }
+        Glifo::SelInvertida => {
+            p.rect_filled(Rect::from_min_max(q(3.0, 4.0), q(17.0, 16.0)), 0.0, suave);
+            punteada(&MARCO);
+            punteada(&[(7.0, 8.0), (13.0, 8.0), (13.0, 12.0), (7.0, 12.0), (7.0, 8.0)]);
+        }
+        Glifo::SelSuave => {
+            for (m, a) in [(0.0, 0.18), (2.0, 0.3), (4.0, 0.5)] {
+                p.rect_filled(
+                    Rect::from_min_max(q(3.0 + m, 4.0 + m * 0.8), q(17.0 - m, 16.0 - m * 0.8)),
+                    2.0 * k,
+                    c.gamma_multiply(a),
+                );
+            }
+            punteada(&MARCO);
+        }
+        Glifo::Capa(m) => {
+            let hoja = |y: f32, relleno| cerrada(&[(8.0, y), (15.0, y + 3.5), (8.0, y + 7.0), (1.0, y + 3.5)], relleno);
+            if matches!(m, Marca::Doble | Marca::Fusion) {
+                hoja(9.0, suave);
+                hoja(5.0, suave);
+            } else {
+                hoja(7.0, suave);
+            }
+            let flecha = |s: f32| {
+                linea(&[(17.0, 6.0 - 4.0 * s), (17.0, 6.0 + 4.0 * s)]);
+                linea(&[(14.8, 6.0 + 1.8 * s), (17.0, 6.0 + 4.0 * s), (19.2, 6.0 + 1.8 * s)]);
+            };
+            match m {
+                Marca::Mas => {
+                    linea(&[(16.0, 2.0), (16.0, 8.0)]);
+                    linea(&[(13.0, 5.0), (19.0, 5.0)]);
+                }
+                Marca::Menos => linea(&[(13.0, 5.0), (19.0, 5.0)]),
+                Marca::Arriba => flecha(-1.0),
+                Marca::Abajo | Marca::Fusion => flecha(1.0),
+                Marca::Doble => {}
+            }
+        }
+        Glifo::Ojo(abierto) => ojo(p, r, abierto, c),
+        Glifo::Opacidad => {
+            p.circle_stroke(q(10.0, 10.0), 6.5 * k, s);
+            let mut v = arco(10.0, 10.0, 6.5, 90.0, 270.0);
+            v.push((10.0, 3.5));
+            p.add(Shape::convex_polygon(v.iter().map(|a| q(a.0, a.1)).collect(), c, Stroke::NONE));
+        }
+        Glifo::Mezcla => {
+            p.circle(q(7.5, 10.0), 5.0 * k, suave, s);
+            p.circle(q(12.5, 10.0), 5.0 * k, suave, s);
+        }
+        Glifo::Nombre => {
+            linea(&[(4.0, 5.0), (12.0, 5.0)]);
+            linea(&[(8.0, 5.0), (8.0, 15.5)]);
+            linea(&[(13.5, 3.0), (17.5, 3.0)]);
+            linea(&[(15.5, 3.0), (15.5, 17.0)]);
+            linea(&[(13.5, 17.0), (17.5, 17.0)]);
+        }
+        Glifo::Ajuste => {
+            for (y, x) in [(5.0, 13.0), (10.0, 6.5), (15.0, 11.5)] {
+                linea(&[(2.5, y), (17.5, y)]);
+                p.circle_filled(q(x, y), 2.4 * k, c);
+            }
+        }
+        Glifo::Efecto => {
+            let estrella = |cx: f32, cy: f32, l: f32| {
+                let v = (0..=8).map(|i| {
+                    let t = i as f32 * std::f32::consts::FRAC_PI_4;
+                    let r = if i % 2 == 0 { l } else { l * 0.35 };
+                    (cx + r * t.cos(), cy + r * t.sin())
+                });
+                linea(&v.collect::<Vec<_>>());
+            };
+            estrella(8.0, 11.5, 6.0);
+            estrella(15.5, 4.5, 3.0);
+        }
+    }
+}
