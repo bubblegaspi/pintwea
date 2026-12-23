@@ -193,6 +193,26 @@ impl Documento {
         self.rehacer(w, h, |c| c.extraer(a));
     }
 
+    /// Agranda el lienzo hacia la derecha y abajo. Si la capa del fondo no tiene transparencias, el
+    /// espacio nuevo se rellena con `relleno` para que siga sin tenerlas.
+    pub fn agrandar(&mut self, w: usize, h: usize, relleno: Px) {
+        let (w0, h0) = (self.w, self.h);
+        let tapa = self.fondo_opaco();
+        self.cambiar_lienzo(w.max(w0), h.max(h0), 0, 0);
+        if tapa {
+            let c = &mut self.capas[0];
+            let mut v = c.pixeles();
+            for (y, fila) in v.chunks_mut(c.w).enumerate() {
+                fila[if y < h0 { w0 } else { 0 }..].fill(relleno);
+            }
+            c.bloques = Capa::desde_pixeles("", c.w, c.h, &v).bloques;
+        }
+    }
+
+    pub fn fondo_opaco(&self) -> bool {
+        self.capas[0].pixeles().iter().all(|p| p[3] == 255)
+    }
+
     pub fn recortar_a_seleccion(&mut self) -> bool {
         let Some(a) = self.seleccion.as_ref().and_then(|s| s.caja()) else { return false };
         self.cambiar_lienzo(a.ancho(), a.alto(), -a.x0, -a.y0);

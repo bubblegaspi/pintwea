@@ -734,3 +734,16 @@ fn se_explica_por_que_no_se_abre() {
     assert!(e.starts_with("No existe"), "{e}");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn agrandar_rellena_solo_un_fondo_opaco() {
+    let mut d = Documento::nuevo(70, 40, Some(ROJO));
+    d.agregar_capa();
+    d.agrandar(100, 30, [1, 2, 3, 255]);
+    assert_eq!((d.w, d.h), (100, 40), "solo crece");
+    assert_eq!((d.color_en(69, 39), d.color_en(70, 0), d.color_en(99, 39)), (ROJO, [1, 2, 3, 255], [1, 2, 3, 255]));
+    assert_eq!(d.capas[1].px(80, 5), NADA);
+    let mut d = Documento::nuevo(10, 10, None);
+    d.agrandar(20, 20, ROJO);
+    assert_eq!(d.color_en(15, 15), NADA);
+}

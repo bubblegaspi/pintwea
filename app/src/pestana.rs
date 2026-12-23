@@ -2,14 +2,15 @@
 use crate::herramientas::{Accion, Agarre, Herramienta, Opciones, UltimaVarita};
 use crate::vista::{Texturas, Vista};
 use eframe::egui::{
-    self, Color32, CursorIcon, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, Rect, Sense, Shape, Stroke,
-    vec2,
+    self, Color32, ColorImage, CursorIcon, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, Rect, Sense,
+    Shape, Stroke, vec2,
 };
 use nucleo::figuras::{self, Degradado, Forma};
 use nucleo::flotante::Flotante;
 use nucleo::iman;
 use nucleo::trazo::{Punta, Tinta, Trazo};
 use nucleo::{Area, Combinar, Documento, Historial, Mascara, NADA, Px};
+use rayon::prelude::*;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -119,6 +120,13 @@ impl Pestana {
             self.soltar();
             self.doc.activa = i;
         }
+    }
+
+    /// Agranda el lienzo sin anotarlo: va junto con lo que se pegue despues.
+    pub fn agrandar(&mut self, w: usize, h: usize, relleno: Px) {
+        self.soltar();
+        self.doc.agrandar(w, h, relleno);
+        self.vista.ajustar = true;
     }
 
     pub fn pegar(&mut self, w: usize, h: usize, pix: Vec<Px>) {
@@ -710,4 +718,23 @@ fn angulo_fijo(a: [f32; 2], p: [f32; 2]) -> [f32; 2] {
     let t = (d[1].atan2(d[0]) / paso).round() * paso;
     let l = d[0].hypot(d[1]);
     [a[0] + l * t.cos(), a[1] + l * t.sin()]
+}
+
+/// Reduce una imagen de `w` x `h` para que entre en `caja`, promediando 3 x 3 muestras por punto.
+pub fn miniatura(w: usize, h: usize, caja: [f32; 2], px: impl Fn(i32, i32) -> Px + Sync) -> ColorImage {
+    let e = (caja[0] / w as f32).min(caja[1] / h as f32);
+    let (mw, mh) = (((w as f32 * e) as usize).max(1), ((h as f32 * e) as usize).max(1));
+    let punto = |i: usize| {
+        let mut s = [0u32; 4];
+        for j in 0..9 {
+            let x = (i % mw * 3 + j % 3) * w / (mw * 3);
+            let y = (i / mw * 3 + j / 3) * h / (mh * 3);
+            let p = px(x as i32, y as i32);
+            (0..3).for_each(|q| s[q] += p[q] as u32 * p[3] as u32 / 255);
+            s[3] += p[3] as u32;
+        }
+        let [r, g, b, a] = s.map(|v| (v / 9) as u8);
+        Color32::from_rgba_premultiplied(r, g, b, a)
+    };
+    ColorImage::new([mw, mh], (0..mw * mh).into_par_iter().map(punto).collect())
 }

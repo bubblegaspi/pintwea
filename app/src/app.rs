@@ -4,12 +4,12 @@ use crate::color::{self, Tono};
 use crate::herramientas::{Herramienta, Opciones};
 use crate::iconos;
 use crate::nueva::Nueva;
-use crate::pestana::{Entorno, Pestana};
+use crate::pestana::{Entorno, Pestana, miniatura};
 use crate::traer::{self, Fallo, Lote, Origen, Traida};
 use crate::vista::Texturas;
 use eframe::egui::{
-    self, Align, Color32, ColorImage, Key, KeyboardShortcut as Atajo, Layout, Modifiers, Panel, Rect, RichText, Sense,
-    Slider, Stroke, TextureHandle, TextureOptions, Ui, vec2,
+    self, Align, Color32, Key, KeyboardShortcut as Atajo, Layout, Modifiers, Panel, Rect, RichText, Sense, Slider,
+    Stroke, TextureHandle, TextureOptions, Ui, vec2,
 };
 use nucleo::filtros::Ajuste;
 use nucleo::{Bloque, Capa, Combinar, Documento, Mezcla, archivo};
@@ -67,6 +67,11 @@ pub enum Dialogo {
         radio: f32,
     },
     Soltar(Vec<Traida>),
+    /// Lo que se va a pegar no entra en el lienzo.
+    Agrandar {
+        v: Vec<Traida>,
+        fondo_opaco: bool,
+    },
     Cerrar(u64),
     Salir,
     /// No se pudo «accion» (abrir, pegar, guardar) una o varias cosas.
@@ -388,7 +393,7 @@ impl App {
                 Mensaje::Pegar(l) if l.imagenes.is_empty() && l.fallos.is_empty() => self.pegar_interno(),
                 Mensaje::Pegar(l) => {
                     if !l.imagenes.is_empty() {
-                        self.pegar_traidas(l.imagenes);
+                        self.pegar_o_preguntar(l.imagenes);
                     }
                     self.fallar("pegar", l.fallos);
                 }
@@ -523,8 +528,21 @@ impl App {
         let Some((w, h, pix)) = self.copiado.clone() else {
             return self.avisar("El portapapeles no tiene ninguna imagen");
         };
-        self.herramienta = Herramienta::Mover;
-        self.p().pegar(w, h, pix);
+        self.pegar_o_preguntar(vec![Traida::de_pixeles(w, h, &pix)]);
+    }
+
+    /// Si algo no entra en el lienzo se ofrece agrandarlo.
+    pub fn pegar_o_preguntar(&mut self, v: Vec<Traida>) {
+        if self.dialogo.is_some() {
+            return self.avisar("Cierra primero la ventana que tienes abierta y vuelve a pegar");
+        }
+        let d = &self.p().doc;
+        if medida_con(d, &v) == [d.w, d.h] {
+            self.pegar_traidas(v);
+        } else {
+            let fondo_opaco = d.fondo_opaco();
+            self.dialogo = Some(Dialogo::Agrandar { v, fondo_opaco });
+        }
     }
 
     /// Cada imagen queda en su propia capa.
@@ -1270,24 +1288,7 @@ impl App {
             if igual || (dibujando && k < self.miniaturas.len()) {
                 continue;
             }
-            let e = (84.0 / c.w as f32).min(60.0 / c.h as f32);
-            let (w, h) = (((c.w as f32 * e) as usize).max(1), ((c.h as f32 * e) as usize).max(1));
-            let pix = (0..w * h)
-                .map(|i| {
-                    // Promedio de 3 x 3 muestras por punto.
-                    let mut s = [0u32; 4];
-                    for j in 0..9 {
-                        let x = ((i % w * 3 + j % 3) * c.w / (w * 3)) as i32;
-                        let y = ((i / w * 3 + j / 3) * c.h / (h * 3)) as i32;
-                        let p = c.px(x, y);
-                        (0..3).for_each(|q| s[q] += p[q] as u32 * p[3] as u32 / 255);
-                        s[3] += p[3] as u32;
-                    }
-                    let [r, g, b, a] = s.map(|v| (v / 9) as u8);
-                    Color32::from_rgba_premultiplied(r, g, b, a)
-                })
-                .collect();
-            let img = ColorImage::new([w, h], pix);
+            let img = miniatura(c.w, c.h, [84.0, 60.0], |x, y| c.px(x, y));
             match self.miniaturas.get_mut(k) {
                 Some(m) => {
                     m.1.set(img, TextureOptions::LINEAR);
@@ -1384,7 +1385,11 @@ impl App {
         let mut fin = Fin::Seguir;
         let ajuste = matches!(d, Dialogo::Ajuste { .. });
         let mut contenido = |ui: &mut Ui| {
-            ui.set_width(if matches!(d, Dialogo::Atajos) { 430.0 } else { 320.0 });
+            ui.set_width(match d {
+                Dialogo::Atajos => 430.0,
+                Dialogo::Error { .. } | Dialogo::Agrandar { .. } => 370.0,
+                _ => 320.0,
+            });
             ui.spacing_mut().item_spacing.y = 8.0;
             fin = self.cuerpo_dialogo(ui, &mut d);
         };
@@ -1507,6 +1512,55 @@ impl App {
                 });
                 fin
             }
+            Dialogo::Agrandar { v, fondo_opaco } => {
+                let [r, g, b, a] = self.secundario.px();
+                let relleno = Color32::from_rgba_unmultiplied(r, g, b, a);
+                let d = &self.p().doc;
+                let ([w0, h0], [w, h]) = ([d.w, d.h], medida_con(d, v));
+                let (que, boton) = match (w > w0, h > h0) {
+                    (true, true) => ("grande", "Agrandar lienzo"),
+                    (true, false) => ("ancha", "Agrandar ancho"),
+                    _ => ("alta", "Agrandar alto"),
+                };
+                ui.heading(format!("La imagen es más {que} que el lienzo"));
+                egui::Grid::new("agrandar").num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
+                    let mut fila = |a: &str, b: String| {
+                        ui.label(RichText::new(a).weak());
+                        ui.label(b);
+                        ui.end_row();
+                    };
+                    for t in v.iter().take(6) {
+                        fila("Imagen", format!("{} × {} px", t.doc.w, t.doc.h));
+                    }
+                    fila("Lienzo", format!("{w0} × {h0} px"));
+                    fila("Lienzo agrandado", format!("{w} × {h} px"));
+                });
+                if *fondo_opaco {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("El espacio nuevo lleva el color secundario").weak());
+                        let (r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+                        let borde = Stroke::new(1.0, Color32::from_gray(120));
+                        ui.painter().rect(r, 0.0, relleno, borde, egui::StrokeKind::Inside);
+                    });
+                }
+                let mut fin = Fin::Seguir;
+                ui.horizontal(|ui| {
+                    let b = egui::Button::new(RichText::new(boton).color(Color32::WHITE)).fill(ACENTO);
+                    if ui.add(b).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                        fin = Fin::Aceptar;
+                    }
+                    let igual =
+                        ui.button("Dejarlo igual").on_hover_text("Lo que sobresale se recorta al soltar la imagen");
+                    if igual.clicked() {
+                        self.pegar_traidas(std::mem::take(v));
+                        fin = Fin::Cancelar;
+                    }
+                    if ui.button("Cancelar").clicked() {
+                        fin = Fin::Cancelar;
+                    }
+                });
+                fin
+            }
             Dialogo::Cerrar(id) => {
                 let id = *id;
                 let nombre = self.pestanas.iter().find(|p| p.id == id).map(|p| p.nombre.clone()).unwrap_or_default();
@@ -1541,7 +1595,7 @@ impl App {
                 if let [f] = &fallos[..] {
                     ui.label(&f.motivo);
                 } else {
-                    egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                    egui::ScrollArea::vertical().max_height(260.0).min_scrolled_height(260.0).show(ui, |ui| {
                         for f in fallos.iter() {
                             ui.label(RichText::new(corto(&f.que)).strong());
                             ui.label(RichText::new(&f.motivo).weak());
@@ -1611,6 +1665,13 @@ impl App {
                 self.p().registrar(ajuste.nombre());
             }
             Dialogo::Soltar(v) => self.pegar_traidas(v),
+            Dialogo::Agrandar { v, .. } => {
+                let relleno = self.secundario.px();
+                let p = self.p();
+                let [w, h] = medida_con(&p.doc, &v);
+                p.agrandar(w, h, relleno);
+                self.pegar_traidas(v);
+            }
             Dialogo::Cerrar(id) => self.cerrar(id),
             Dialogo::Salir => {
                 self.salir = true;
@@ -1783,6 +1844,11 @@ fn voltear_capa(d: &mut Documento, horizontal: bool) -> bool {
     solo.voltear(horizontal);
     *d.capa_mut() = solo.capas.remove(0);
     true
+}
+
+/// Tamano que necesita el lienzo para que entre todo.
+fn medida_con(d: &Documento, v: &[Traida]) -> [usize; 2] {
+    v.iter().fold([d.w, d.h], |[w, h], t| [w.max(t.doc.w), h.max(t.doc.h)])
 }
 
 fn titulo_fallo(accion: &str, fallos: &[Fallo]) -> String {

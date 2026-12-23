@@ -1360,3 +1360,52 @@ fn los_errores_se_entienden() {
     t.get_by_label_contains("No se pudo abrir «notas.txt»: Es un archivo de texto");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn pegar_algo_mas_grande_que_el_lienzo() {
+    let traida = |w, h| crate::traer::Traida::de_pixeles(w, h, &vec![ROJO; w * h]);
+    let tam = |t: &mut Harness<App>| (t.state_mut().p().doc.w, t.state_mut().p().doc.h);
+    let mut t = abrir(300, 200);
+    // Si entra justo no se pregunta.
+    t.state_mut().pegar_o_preguntar(vec![traida(300, 200)]);
+    assert!(t.state().dialogo.is_none());
+    orden(&mut t, Orden::Deshacer);
+    for (medida, boton, queda) in [
+        ((500, 100), "Agrandar ancho", (500, 200)),
+        ((100, 350), "Agrandar alto", (300, 350)),
+        ((500, 350), "Agrandar lienzo", (500, 350)),
+        ((500, 350), "Dejarlo igual", (300, 200)),
+    ] {
+        t.state_mut().pegar_o_preguntar(vec![traida(medida.0, medida.1)]);
+        t.run_steps(3);
+        assert_eq!(t.state_mut().p().doc.capas.len(), 1, "todavia no se pego");
+        if boton == "Agrandar ancho" {
+            captura(&mut t, "agrandar");
+        }
+        t.get_by_label(boton).click();
+        t.run_steps(3);
+        assert_eq!(tam(&mut t), queda, "{boton}");
+        assert_eq!(t.state_mut().p().doc.capas.len(), 2);
+        if boton == "Agrandar ancho" {
+            // El fondo sigue opaco y la imagen queda entera.
+            assert_eq!((px(&t, 499, 199), px(&t, 0, 100), px(&t, 499, 100)), (BLANCO, ROJO, ROJO));
+        }
+        // Agrandar y pegar se deshacen juntos.
+        orden(&mut t, Orden::Deshacer);
+        assert_eq!((tam(&mut t), t.state_mut().p().doc.capas.len()), ((300, 200), 1), "{boton}");
+    }
+    // Cancelar no toca nada.
+    t.state_mut().pegar_o_preguntar(vec![traida(500, 350)]);
+    t.run_steps(2);
+    tecla(&mut t, Modifiers::NONE, Key::Escape);
+    assert!(t.state().dialogo.is_none());
+    assert_eq!((tam(&mut t), t.state_mut().p().doc.capas.len()), ((300, 200), 1));
+    // Lo que se suelta con el mouse usa sus propias opciones y no pregunta por el tamano.
+    t.state_mut().p().editar("x", |_| true);
+    t.state_mut().soltadas(vec![traida(500, 350)]);
+    t.run_steps(3);
+    t.get_by_label("Agregar como capa").click();
+    t.run_steps(3);
+    assert!(t.state().dialogo.is_none());
+    assert_eq!((tam(&mut t), t.state_mut().p().doc.capas.len()), ((300, 200), 2));
+}
