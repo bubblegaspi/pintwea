@@ -172,6 +172,15 @@ fn cuadro(ui: &mut egui::Ui, lado: f32, t: &mut Tono) {
     punto(ui.painter(), r.lerp_inside(vec2(t.s, 1.0 - t.v)));
 }
 
+/// Titulo pequeno seguido de una linea.
+fn grupo(ui: &mut egui::Ui, nombre: &str) {
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(nombre).small().weak());
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
+        ui.painter().hline(r.x_range(), r.center().y, ui.visuals().widgets.noninteractive.bg_stroke);
+    });
+}
+
 /// Fila con letra, barra de color y numero. `valor` va de 0 a 1; `escala` es el maximo que se muestra.
 fn barra(
     ui: &mut egui::Ui,
@@ -217,6 +226,7 @@ fn barras(ui: &mut egui::Ui, t: &mut Tono, cuadros: egui::TextureId) {
     ui.spacing_mut().item_spacing.y = 3.0;
     ui.spacing_mut().interact_size.y = 16.0;
     let p = t.px();
+    grupo(ui, "RGB");
     for (i, n) in [("R", "Rojo"), ("G", "Verde"), ("B", "Azul")].into_iter().enumerate() {
         let con = |u: f32| {
             let mut q = p;
@@ -232,6 +242,7 @@ fn barras(ui: &mut egui::Ui, t: &mut Tono, cuadros: egui::TextureId) {
         }
     }
     let c = *t;
+    grupo(ui, "HSV");
     if let Some(v) = barra(ui, ("H", "Tono"), c.h, 360.0, None, |u| Tono::c32(u, 1.0, 1.0, 1.0)) {
         t.h = v;
     }
@@ -241,6 +252,7 @@ fn barras(ui: &mut egui::Ui, t: &mut Tono, cuadros: egui::TextureId) {
     if let Some(v) = barra(ui, ("V", "Brillo del color"), c.v, 100.0, None, |u| Tono::c32(c.h, c.s, u, 1.0)) {
         t.v = v;
     }
+    grupo(ui, "Opacidad");
     if let Some(v) = barra(ui, ("A", "Opacidad del color"), c.a, 255.0, Some(cuadros), |u| Tono::c32(c.h, c.s, c.v, u))
     {
         t.a = v;
@@ -329,7 +341,7 @@ fn codigo(ui: &mut egui::Ui, t: &mut Tono, e: &mut EstadoColor) {
         if !ui.memory(|m| m.has_focus(id)) {
             e.hex = a_hex(t.px());
         }
-        let campo = egui::TextEdit::singleline(&mut e.hex).id(id).desired_width(74.0);
+        let campo = egui::TextEdit::singleline(&mut e.hex).id(id).desired_width(86.0);
         if ui.add(campo).labelled_by(l.id).changed()
             && let Some(c) = leer_hex(&e.hex)
         {
@@ -345,7 +357,7 @@ fn codigo(ui: &mut egui::Ui, t: &mut Tono, e: &mut EstadoColor) {
 pub fn panel(ui: &mut egui::Ui, a: &mut Tono, b: &mut Tono, e: &mut EstadoColor, cuadros: egui::TextureId) {
     let ancho = ui.available_width();
     // La rueda se achica si hace falta para que la paleta y los recientes entren sin desplazarse.
-    let debajo = 5.0 * celda_de(ancho) + 34.0;
+    let debajo = 5.0 * celda_de(ancho) + 48.0;
     let lado = (ancho - COLUMNA - 6.0).min(ui.clip_rect().height() - debajo).clamp(110.0, 240.0);
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
@@ -375,12 +387,13 @@ pub fn panel(ui: &mut egui::Ui, a: &mut Tono, b: &mut Tono, e: &mut EstadoColor,
             codigo(ui, t, e);
             barras(ui, t, cuadros);
         });
+        ui.add_space(4.0);
     }
     ui.add_space(3.0);
     let colores: Vec<Px> = PALETA.iter().map(|c| [(c >> 16) as u8, (c >> 8) as u8, *c as u8, 255]).collect();
     let mut elegido = muestrario(ui, "Paleta", &colores, cuadros);
     if !e.recientes.is_empty() {
-        ui.add_space(1.0);
+        grupo(ui, "Usados hace poco");
         elegido = elegido.or(muestrario(ui, "Recientes", &e.recientes, cuadros));
     }
     if let Some((c, otro)) = elegido {

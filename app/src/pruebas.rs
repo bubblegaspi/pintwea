@@ -1024,12 +1024,17 @@ fn vista_compacta_y_ampliada() {
     // Lo que queda por encima del titulo de capas se ve sin desplazarse.
     let visible = |t: &Harness<App>, n: &str| {
         let fin = t.get_all_by_label("Capas").map(|n| n.rect().top()).fold(0.0, f32::max);
-        t.get_by_label(n).rect().bottom() < fin
+        // El titulo de abajo deja un margen de separacion.
+        t.get_by_label(n).rect().bottom() < fin - 8.0
     };
     for n in ["Color primario", "Color secundario", "Intercambiar colores", "Volver a blanco y negro", "Más"] {
         assert!(visible(&t, n), "{n}");
     }
-    assert!(barras.iter().all(|n| !hay(&t, n)) && !hay(&t, "Cuadro"));
+    let grupos = ["RGB", "HSV"];
+    // «Opacidad» tambien esta en el panel de capas.
+    let opacidades = |t: &Harness<App>| t.query_all_by_label("Opacidad").count();
+    let solo_capas = opacidades(&t);
+    assert!(barras.iter().chain(&grupos).all(|n| !hay(&t, n)) && !hay(&t, "Cuadro"));
     // Con colores ya usados, la paleta y los recientes entran enteros.
     t.run_steps(2);
     arrastrar(&mut t, &[(50.0, 50.0), (100.0, 50.0)]);
@@ -1039,6 +1044,7 @@ fn vista_compacta_y_ampliada() {
     t.get_by_label("Más").click();
     t.run_steps(3);
     assert!(barras.iter().all(|n| hay(&t, n)) && hay(&t, "Cuadro") && !hay(&t, "Más"));
+    assert!(grupos.iter().all(|n| hay(&t, n)) && opacidades(&t) == solo_capas + 1);
     captura(&mut t, "ampliada");
     // El codigo escrito a mano cambia el color.
     t.get_by_label("#").click();
@@ -1050,6 +1056,47 @@ fn vista_compacta_y_ampliada() {
     t.get_by_label("Menos").click();
     t.run_steps(3);
     assert!(barras.iter().all(|n| !hay(&t, n)) && hay(&t, "Más"));
+    // Capturas en los anchos extremos, compacta y ampliada.
+    if std::env::var("CAPTURAS").is_ok() {
+        t.state_mut().primario.poner([33, 150, 243, 160]);
+        for (nombre, dx) in [("angosta", 60.0), ("ancha", -220.0)] {
+            let borde = Pos2::new(t.get_by_label("Historial").rect().left() - 8.0, 400.0);
+            t.event(Event::PointerMoved(borde));
+            t.run_steps(2);
+            boton(&mut t, borde, PointerButton::Primary, true, Modifiers::NONE);
+            for k in 1..=4 {
+                t.event(Event::PointerMoved(borde + vec2(dx * k as f32 / 4.0, 0.0)));
+                t.step();
+            }
+            boton(&mut t, borde + vec2(dx, 0.0), PointerButton::Primary, false, Modifiers::NONE);
+            t.run_steps(3);
+            captura(&mut t, &format!("{nombre}-compacta"));
+            t.get_by_label("Más").click();
+            t.run_steps(3);
+            captura(&mut t, &format!("{nombre}-ampliada"));
+            t.set_size(vec2(1280.0, 1400.0));
+            t.run_steps(3);
+            // Se estira el panel de color para verlo entero.
+            let y = t.get_all_by_label("Capas").map(|n| n.rect().top()).fold(0.0, f32::max) - 7.0;
+            let x = t.get_by_label("Historial").rect().left() + 60.0;
+            t.event(Event::PointerMoved(Pos2::new(x, y)));
+            t.run_steps(2);
+            boton(&mut t, Pos2::new(x, y), PointerButton::Primary, true, Modifiers::NONE);
+            t.event(Event::PointerMoved(Pos2::new(x, 900.0)));
+            t.run_steps(2);
+            boton(&mut t, Pos2::new(x, 900.0), PointerButton::Primary, false, Modifiers::NONE);
+            t.run_steps(3);
+            captura(&mut t, &format!("{nombre}-entera"));
+            boton(&mut t, Pos2::new(x, 900.0), PointerButton::Primary, true, Modifiers::NONE);
+            t.event(Event::PointerMoved(Pos2::new(x, y)));
+            t.run_steps(2);
+            boton(&mut t, Pos2::new(x, y), PointerButton::Primary, false, Modifiers::NONE);
+            t.set_size(vec2(1280.0, 800.0));
+            t.run_steps(3);
+            t.get_by_label("Menos").click();
+            t.run_steps(3);
+        }
+    }
     // En gris o negro no se pierde el tono.
     t.state_mut().primario.h = 0.6;
     t.state_mut().primario.poner([90, 90, 90, 255]);
