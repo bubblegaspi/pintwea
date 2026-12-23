@@ -25,4 +25,8 @@ Arrastrar desde otros programas: winit no lo soporta en Wayland, así que `app/s
 su propia cola de eventos sobre la misma conexión. El portapapeles también lo maneja la app (`app/src/traer.rs`), porque
 egui solo entiende texto e imágenes, no archivos copiados.
 
+Las imágenes con cambios sin guardar se copian solas (unos segundos después de cada cambio) a
+`~/.local/state/lienzo/recuperacion/`; si el programa muere o se corta la luz, al volver a abrirlo ofrece recuperarlas.
+El tamaño de la ventana y de los paneles y las imágenes recientes quedan en `~/.config/lienzo/`.
+
 La fuente es Inter (`app/assets/`, licencia SIL OFL).

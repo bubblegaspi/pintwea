@@ -11,6 +11,8 @@ mod nueva;
 mod pestana;
 #[cfg(test)]
 mod pruebas;
+mod recordar;
+mod recuperar;
 #[cfg(target_os = "linux")]
 mod soltar;
 mod traer;
@@ -20,11 +22,13 @@ use eframe::egui;
 
 fn main() -> eframe::Result {
     let rutas: Vec<_> = std::env::args_os().skip(1).map(std::path::PathBuf::from).collect();
+    let (tamano, maximizada) = recordar::ventana_guardada();
     let opciones = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Lienzo")
             .with_app_id("lienzo")
-            .with_inner_size([1280.0, 800.0])
+            .with_inner_size(tamano)
+            .with_maximized(maximizada)
             .with_min_inner_size([760.0, 480.0]),
         // Ctrl+C, X y V llegan como teclas normales: ver `App::raw_input_hook`.
         clipboard_shortcuts: false,
