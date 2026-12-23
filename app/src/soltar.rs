@@ -161,7 +161,10 @@ fn leer_oferta(con: &Connection, oferta: &WlDataOffer) -> Result<Vec<Traida>, St
     for t in &tipos {
         let Some(d) = recibir(con, oferta, t) else { continue };
         let (web, local): (Vec<_>, Vec<_>) = interpretar(t, d).into_iter().partition(|o| matches!(o, Origen::Web(_)));
-        if let Some(v) = probar(local) {
+        if let Some(mut v) = probar(local) {
+            if let ([una], Some(n)) = (&mut v[..], tipos.iter().find_map(|t| t.split_once(";name="))) {
+                una.nombre = n.1.trim_matches('"').into();
+            }
             return Ok(v);
         }
         // Descargar es el ultimo recurso. El de `text/html` es el de la imagen: va primero.
