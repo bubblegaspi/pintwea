@@ -9,6 +9,7 @@ pub mod figuras;
 pub mod filtros;
 pub mod flotante;
 pub mod historial;
+pub mod iman;
 pub mod mascara;
 pub mod mezcla;
 pub mod trazo;

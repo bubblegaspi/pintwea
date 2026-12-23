@@ -1,7 +1,14 @@
 use crate::mezcla::{con_alfa, despremultiplicar, premultiplicar, sobre};
 use crate::{Area, Capa, Documento, Mascara, Mezcla, NADA, Px};
 use rayon::prelude::*;
+use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
+
+/// Cuantos cuartos de vuelta son, si el angulo es un multiplo de 90 grados.
+pub fn cuarto(angulo: f32) -> Option<i32> {
+    let k = angulo / FRAC_PI_2;
+    ((k - k.round()).abs() < 1e-4).then(|| k.round() as i32)
+}
 
 #[derive(Clone)]
 enum Forma {
@@ -102,6 +109,34 @@ impl Flotante {
         self.escala == [1.0; 2] && self.angulo == 0.0
     }
 
+    /// Sin escalar y girado en cuartos: los pixeles pueden caer justo en los del lienzo.
+    pub fn nitido(&self) -> bool {
+        self.escala.map(f32::abs) == [1.0; 2] && cuarto(self.angulo).is_some()
+    }
+
+    /// Pone el giro. Los multiplos de 90 quedan exactos y la imagen encajada en la cuadricula.
+    pub fn girar(&mut self, angulo: f32) {
+        let Some(k) = cuarto(angulo) else {
+            self.angulo = angulo;
+            return;
+        };
+        self.angulo = ((k + 1).rem_euclid(4) - 1) as f32 * FRAC_PI_2;
+        if self.nitido() {
+            // Con ancho y alto de distinta paridad, girar sobre el centro deja medio pixel.
+            let caja = self.limites();
+            self.centro = [0, 1].map(|i| self.centro[i] + (caja[i][0] + 0.25).round() - caja[i][0]);
+        }
+    }
+
+    /// Minimo y maximo que ocupa en cada eje.
+    pub fn limites(&self) -> [[f32; 2]; 2] {
+        let esquinas = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(u, v)| self.punto(u, v));
+        [0, 1].map(|i| {
+            let ejes = esquinas.map(|p| p[i]);
+            [ejes.into_iter().fold(f32::MAX, f32::min), ejes.into_iter().fold(f32::MIN, f32::max)]
+        })
+    }
+
     /// Redibuja la capa activa y la seleccion con la posicion actual.
     pub fn dibujar(&self, doc: &mut Documento) {
         let area = self.dibujar_pixeles(doc);
@@ -109,15 +144,8 @@ impl Flotante {
     }
 
     fn area(&self) -> Area {
-        let esquinas = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(u, v)| self.punto(u, v));
-        let min = |i: usize| esquinas.iter().map(|p| p[i]).fold(f32::MAX, f32::min);
-        let max = |i: usize| esquinas.iter().map(|p| p[i]).fold(f32::MIN, f32::max);
-        Area::new(
-            min(0).floor() as i32 - 1,
-            min(1).floor() as i32 - 1,
-            max(0).ceil() as i32 + 1,
-            max(1).ceil() as i32 + 1,
-        )
+        let [x, y] = self.limites();
+        Area::new(x[0].floor() as i32 - 1, y[0].floor() as i32 - 1, x[1].ceil() as i32 + 1, y[1].ceil() as i32 + 1)
     }
 
     /// Color de un pixel del lienzo segun `leer`, que da los valores del original.

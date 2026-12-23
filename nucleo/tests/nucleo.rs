@@ -444,3 +444,64 @@ fn ruido_segun_sus_opciones() {
     let desvio = |v: &[Px]| v.iter().map(|p| (p[0] as f64 - 128.0).powi(2)).sum::<f64>().sqrt();
     assert!(desvio(&limpio.pixeles()) < desvio(&gris) * 0.5);
 }
+
+#[test]
+fn iman_de_angulos_y_lineas() {
+    let g = |a: f32| iman::angulo(a.to_radians()).to_degrees().round_ties_even();
+    assert_eq!((g(86.5), g(93.5), g(-92.0), g(3.0), g(357.0)), (90.0, 90.0, -90.0, 0.0, 360.0));
+    assert_eq!((g(46.5), g(133.5), g(85.0), g(48.0)), (45.0, 135.0, 85.0, 48.0));
+    assert_eq!(iman::cercano(&[5.0, 25.0, 45.0], &iman::lineas(100), 8.0), Some((-5.0, 0.0)));
+    assert_eq!(iman::cercano(&[9.0, 29.0], &iman::lineas(100), 8.0), None);
+}
+
+#[test]
+fn iman_al_girar_deja_los_pixeles_exactos() {
+    // Ancho y alto de distinta paridad y con transparencias.
+    let (w, h) = (7usize, 4usize);
+    let pix: Vec<Px> = (0..w * h).map(|i| [i as u8 * 9, 200 - i as u8, 77, 120 + i as u8]).collect();
+    let mut d = Documento::nuevo(40, 30, None);
+    let mut f = Flotante::pegar(&d, w, h, pix.clone(), 10, 10);
+    for grados in [90.0f32, 180.0, 270.0, -90.0] {
+        f.girar(grados.to_radians() + 1e-6);
+        f.dibujar(&mut d);
+        let [x, y] = f.limites().map(|e| e[0].round() as i32);
+        for j in 0..h {
+            for i in 0..w {
+                let (a, b) = match grados as i32 {
+                    90 => (h - 1 - j, i),
+                    180 => (w - 1 - i, h - 1 - j),
+                    _ => (j, w - 1 - i),
+                };
+                assert_eq!(d.capa().px(x + a as i32, y + b as i32), pix[j * w + i], "{grados} {i},{j}");
+            }
+        }
+    }
+    f.girar(std::f32::consts::TAU);
+    assert_eq!(f.angulo, 0.0);
+}
+
+#[test]
+fn iman_al_mover_y_estirar() {
+    let d = Documento::nuevo(200, 100, None);
+    let nueva = |x, y| Flotante::pegar(&d, 40, 20, vec![ROJO; 800], x, y);
+    let mut f = nueva(5, 43);
+    assert_eq!(iman::mover(&mut f, [200, 100], 8.0, [true; 2]), [Some(0.0), Some(50.0)]);
+    assert_eq!(f.limites(), [[0.0, 40.0], [40.0, 60.0]]);
+    // Un eje bloqueado no se toca.
+    let mut f = nueva(5, 5);
+    assert_eq!(iman::mover(&mut f, [200, 100], 8.0, [false, true]), [None, Some(0.0)]);
+    // Proporcional: manda el borde mas cercano y la relacion no cambia.
+    let mut f = nueva(20, 20);
+    let guias = iman::estirar(&mut f, (1.0, 1.0), [196.0, 108.0], true, [200, 100], 8.0);
+    assert_eq!(guias, [Some(200.0), None]);
+    let [x, y] = f.limites();
+    assert!((x[0] - 20.0).abs() < 1e-3 && (x[1] - 200.0).abs() < 1e-3 && (y[1] - 110.0).abs() < 1e-3);
+    assert_eq!(f.escala[0], f.escala[1]);
+    // Girada un cuarto, el tirador derecho de la imagen se mueve en vertical.
+    let mut f = nueva(20, 20);
+    f.girar(std::f32::consts::FRAC_PI_2);
+    let t = f.punto(1.0, 0.0);
+    let guias = iman::estirar(&mut f, (1.0, 0.0), [t[0] + 2.0, 97.0], false, [200, 100], 8.0);
+    assert_eq!(guias, [None, Some(100.0)]);
+    assert!((f.limites()[1][1] - 100.0).abs() < 1e-3);
+}
