@@ -1,0 +1,164 @@
+//! Controles de cada ajuste y efecto, y sus valores iniciales.
+use eframe::egui::{self, Color32, Rect, Sense, Slider, Stroke, StrokeKind, Ui, pos2, vec2};
+use nucleo::filtros::Ajuste;
+
+const MEDIO: [f32; 2] = [0.0, 0.0];
+
+pub const DESENFOQUES: [Ajuste; 8] = [
+    Ajuste::Desenfoque { radio: 5.0 },
+    Ajuste::Movimiento { angulo: 25.0, distancia: 10.0, centrado: true },
+    Ajuste::Radial { angulo: 2.0, centro: MEDIO },
+    Ajuste::Zoom { cantidad: 10.0, centro: MEDIO },
+    Ajuste::Lente { radio: 8.0, brillo: 0.0 },
+    Ajuste::Superficie { radio: 6.0, umbral: 15.0 },
+    Ajuste::Mediana { radio: 5.0, percentil: 50.0 },
+    Ajuste::Fragmentos { cantidad: 4.0, distancia: 8.0, giro: 0.0 },
+];
+
+const OTROS: [Ajuste; 4] = [
+    Ajuste::Enfocar { radio: 3.0, cantidad: 80.0 },
+    Ajuste::Pixelar { lado: 10 },
+    Ajuste::BrilloContraste { brillo: 0.0, contraste: 0.0 },
+    Ajuste::TonoSaturacion { tono: 0.0, saturacion: 0.0, luz: 0.0 },
+];
+
+/// Valores con los que se abre el ajuste del mismo tipo que `a`.
+fn inicial(a: &Ajuste) -> Option<Ajuste> {
+    let igual = |b: &Ajuste| std::mem::discriminant(a) == std::mem::discriminant(b);
+    DESENFOQUES.into_iter().chain(OTROS).find(igual)
+}
+
+pub fn controles(ui: &mut Ui, a: &mut Ajuste) {
+    match a {
+        Ajuste::Desenfoque { radio } => fila(ui, "Radio", radio, 0.0..=200.0),
+        Ajuste::Movimiento { angulo, distancia, centrado } => {
+            dial(ui, "Ángulo", angulo);
+            fila(ui, "Distancia", distancia, 1.0..=200.0);
+            ui.checkbox(centrado, "Centrado").on_hover_text("Hacia los dos lados en lugar de uno solo");
+        }
+        Ajuste::Radial { angulo, centro } => {
+            fila(ui, "Ángulo", angulo, 0.0..=180.0);
+            punto(ui, centro);
+        }
+        Ajuste::Zoom { cantidad, centro } => {
+            fila(ui, "Cantidad", cantidad, 0.0..=100.0);
+            punto(ui, centro);
+        }
+        Ajuste::Lente { radio, brillo } => {
+            fila(ui, "Radio", radio, 1.0..=100.0);
+            fila(ui, "Realce de luces", brillo, 0.0..=100.0);
+        }
+        Ajuste::Superficie { radio, umbral } => {
+            fila(ui, "Radio", radio, 1.0..=100.0);
+            fila(ui, "Umbral", umbral, 1.0..=100.0);
+        }
+        Ajuste::Fragmentos { cantidad, distancia, giro } => {
+            fila(ui, "Fragmentos", cantidad, 2.0..=50.0);
+            fila(ui, "Distancia", distancia, 0.0..=100.0);
+            dial(ui, "Rotación", giro);
+        }
+        Ajuste::Mediana { radio, percentil } => {
+            fila(ui, "Radio", radio, 1.0..=100.0);
+            fila(ui, "Percentil", percentil, 0.0..=100.0);
+        }
+        Ajuste::Enfocar { radio, cantidad } => {
+            fila(ui, "Radio", radio, 1.0..=50.0);
+            fila(ui, "Cantidad", cantidad, 0.0..=300.0);
+        }
+        Ajuste::Pixelar { lado } => {
+            let mut v = *lado as f32;
+            fila(ui, "Tamaño", &mut v, 1.0..=200.0);
+            *lado = v.round() as i32;
+        }
+        Ajuste::BrilloContraste { brillo, contraste } => {
+            fila(ui, "Brillo", brillo, -100.0..=100.0);
+            fila(ui, "Contraste", contraste, -100.0..=100.0);
+        }
+        Ajuste::TonoSaturacion { tono, saturacion, luz } => {
+            fila(ui, "Tono", tono, -180.0..=180.0);
+            fila(ui, "Saturación", saturacion, -100.0..=100.0);
+            fila(ui, "Luz", luz, -100.0..=100.0);
+        }
+        _ => {}
+    }
+}
+
+/// Boton para volver a los valores iniciales.
+pub fn restablecer(ui: &mut Ui, a: &mut Ajuste) {
+    if let Some(i) = inicial(a)
+        && ui.add_enabled(i != *a, egui::Button::new("Restablecer")).clicked()
+    {
+        *a = i;
+    }
+}
+
+const NOMBRE: [f32; 2] = [104.0, 18.0];
+
+fn etiqueta(ui: &mut Ui, t: &str) -> egui::Response {
+    let disposicion = egui::Layout::left_to_right(egui::Align::Center);
+    ui.allocate_ui_with_layout(NOMBRE.into(), disposicion, |ui| {
+        ui.set_min_width(NOMBRE[0]);
+        ui.label(t)
+    })
+    .inner
+}
+
+fn fila(ui: &mut Ui, t: &str, v: &mut f32, r: std::ops::RangeInclusive<f32>) {
+    ui.horizontal(|ui| {
+        let l = etiqueta(ui, t);
+        ui.spacing_mut().slider_width = 150.0;
+        ui.add(Slider::new(v, r).fixed_decimals(0)).labelled_by(l.id);
+    });
+}
+
+/// Angulo en grados, eligiendo la direccion con el mouse.
+fn dial(ui: &mut Ui, t: &str, v: &mut f32) {
+    ui.horizontal(|ui| {
+        let l = etiqueta(ui, t);
+        let (r, resp) = ui.allocate_exact_size(vec2(52.0, 52.0), Sense::click_and_drag());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, format!("{t}, dial")));
+        let c = r.center();
+        if let Some(q) = resp.interact_pointer_pos().filter(|q| q.distance(c) > 1.0) {
+            *v = (c.y - q.y).atan2(q.x - c.x).to_degrees().round();
+            if ui.input(|i| i.modifiers.shift) {
+                *v = (*v / 15.0).round() * 15.0;
+            }
+        }
+        let visual = ui.style().interact(&resp);
+        let d = vec2(v.to_radians().cos(), -v.to_radians().sin()) * 23.0;
+        ui.painter().circle(c, 24.0, ui.visuals().extreme_bg_color, visual.bg_stroke);
+        ui.painter().line_segment([c, c + d], Stroke::new(2.0, visual.fg_stroke.color));
+        ui.painter().circle_filled(c, 2.5, visual.fg_stroke.color);
+        ui.add(egui::DragValue::new(v).range(-180.0..=180.0).fixed_decimals(0).suffix("°")).labelled_by(l.id);
+    });
+}
+
+/// Centro del efecto: se arrastra el punto dentro del recuadro. 0, 0 es el medio de la imagen.
+fn punto(ui: &mut Ui, p: &mut [f32; 2]) {
+    ui.horizontal(|ui| {
+        etiqueta(ui, "Centro");
+        let (r, resp) = ui.allocate_exact_size(vec2(96.0, 72.0), Sense::click_and_drag());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, "Centro, recuadro"));
+        if let Some(q) = resp.interact_pointer_pos() {
+            let d = (q - r.center()) / (r.size() / 2.0) * 100.0;
+            *p = [d.x.clamp(-100.0, 100.0).round(), d.y.clamp(-100.0, 100.0).round()];
+        }
+        if resp.double_clicked() {
+            *p = MEDIO;
+        }
+        let v = ui.style().interact(&resp);
+        ui.painter().rect(r, 2.0, ui.visuals().extreme_bg_color, v.bg_stroke, StrokeKind::Inside);
+        let guia = Stroke::new(1.0, Color32::from_gray(75));
+        ui.painter().hline(r.x_range(), r.center().y, guia);
+        ui.painter().vline(r.center().x, r.y_range(), guia);
+        let q = r.center() + vec2(p[0], p[1]) / 100.0 * r.size() / 2.0;
+        let q = Rect::from_center_size(r.center(), r.size() - vec2(8.0, 8.0)).clamp(q);
+        ui.painter().circle(pos2(q.x, q.y), 4.0, v.fg_stroke.color, Stroke::new(1.0, Color32::BLACK));
+        ui.vertical(|ui| {
+            for (v, n) in p.iter_mut().zip(["X", "Y"]) {
+                let caja = egui::DragValue::new(v).range(-100.0..=100.0).fixed_decimals(0).prefix(format!("{n} "));
+                ui.add(caja).accessible_name(format!("Centro {n}"));
+            }
+        });
+    });
+}

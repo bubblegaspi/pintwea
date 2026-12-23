@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod ajustes;
 mod app;
 mod color;
 mod herramientas;

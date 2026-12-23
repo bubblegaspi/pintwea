@@ -210,6 +210,9 @@ pub fn de_paso(nombre: &str) -> Option<Glifo> {
         "Modo de mezcla" => Mezcla,
         "Renombrar capa" => Nombre,
         "Brillo y contraste" | "Tono y saturación" | "Blanco y negro" | "Sepia" | "Invertir colores" => Ajuste,
+        "Fragmentos" | "Mediana" => De(Herramienta::Difuminar),
+        n if n.starts_with("Desenfoque") => De(Herramienta::Difuminar),
+        "Enfocar" | "Pixelar" => Efecto,
         _ => return None,
     })
 }

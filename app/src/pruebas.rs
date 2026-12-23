@@ -681,3 +681,56 @@ fn ajustes_en_segundo_plano() {
     assert_eq!(px(&t, 10, 10), oscuro);
     assert_eq!(t.state_mut().p().hist.pasos().len(), 2);
 }
+
+#[test]
+fn dialogos_de_los_desenfoques() {
+    let mut t = abrir(300, 200);
+    t.state_mut().op.diametro = 30.0;
+    arrastrar(&mut t, &[(100.0, 40.0), (180.0, 150.0)]);
+    let foto = |t: &mut Harness<App>| t.state_mut().p().doc.componer().pixeles();
+    let original = foto(&mut t);
+    // Se llega por el submenu.
+    t.get_by_role_and_label(eframe::egui::Role::Button, "Efectos").click();
+    t.run_steps(4);
+    t.get_by_label_contains("Desenfoques").hover();
+    t.run_steps(30);
+    captura(&mut t, "menu-desenfoques");
+    t.get_by_label_contains("Desenfoque radial").click();
+    t.run_steps(3);
+    esperar_calculo(&mut t);
+    assert!(matches!(t.state().dialogo, Some(Dialogo::Ajuste { ajuste: Ajuste::Radial { .. }, .. })));
+    // Mover el centro cambia el resultado y «Restablecer» lo devuelve.
+    let antes = foto(&mut t);
+    assert_ne!(antes, original);
+    let r = t.get_by_label("Centro, recuadro").rect();
+    let p = r.min + r.size() * 0.1;
+    t.event(Event::PointerMoved(p));
+    t.run_steps(2);
+    boton(&mut t, p, PointerButton::Primary, true, Modifiers::NONE);
+    boton(&mut t, p, PointerButton::Primary, false, Modifiers::NONE);
+    t.run_steps(3);
+    esperar_calculo(&mut t);
+    assert_ne!(foto(&mut t), antes);
+    captura(&mut t, "radial");
+    t.get_by_label("Restablecer").click();
+    t.run_steps(3);
+    esperar_calculo(&mut t);
+    assert_eq!(foto(&mut t), antes);
+    tecla(&mut t, Modifiers::NONE, Key::Escape);
+    assert_eq!(foto(&mut t), original);
+    // Los demas se abren, cambian la imagen y quedan en el historial con su icono.
+    for a in crate::ajustes::DESENFOQUES {
+        orden(&mut t, Orden::Ajustar(a));
+        assert_ne!(foto(&mut t), original, "{a:?}");
+        if matches!(a, Ajuste::Movimiento { .. }) {
+            captura(&mut t, "movimiento");
+        }
+        t.get_by_label("Aplicar").click();
+        t.run_steps(3);
+        assert!(t.state().dialogo.is_none());
+        let n = t.state_mut().p().hist.pasos().last().unwrap().nombre.clone();
+        assert!(n == a.nombre() && crate::iconos::de_paso(&n).is_some(), "{n}");
+        orden(&mut t, Orden::Deshacer);
+        assert_eq!(foto(&mut t), original);
+    }
+}

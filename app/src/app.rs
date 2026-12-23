@@ -1,4 +1,5 @@
 //! Ventana: menus, barra de opciones, paneles, dialogos y archivos.
+use crate::ajustes;
 use crate::color::{self, Tono};
 use crate::herramientas::{Herramienta, Opciones};
 use crate::iconos;
@@ -727,7 +728,12 @@ impl App {
             });
             ui.menu_button("Efectos", |ui| {
                 ui.set_min_width(190.0);
-                op(ui, "Desenfoque gaussiano…", Orden::Ajustar(Ajuste::Desenfoque { radio: 5.0 }));
+                ui.menu_button("Desenfoques", |ui| {
+                    ui.set_min_width(220.0);
+                    for a in ajustes::DESENFOQUES {
+                        op(ui, &format!("{}…", a.nombre()), Orden::Ajustar(a));
+                    }
+                });
                 op(ui, "Enfocar…", Orden::Ajustar(Ajuste::Enfocar { radio: 3.0, cantidad: 80.0 }));
                 op(ui, "Pixelar…", Orden::Ajustar(Ajuste::Pixelar { lado: 10 }));
             });
@@ -1317,36 +1323,18 @@ impl App {
             Dialogo::Ajuste { ajuste, pendiente, .. } => {
                 ui.heading(ajuste.nombre());
                 let antes = *ajuste;
-                let mut s = |t: &str, v: &mut f32, a: f32, b: f32| {
-                    ui.horizontal(|ui| {
-                        let l = ui.add_sized([72.0, 18.0], egui::Label::new(t));
-                        ui.add(Slider::new(v, a..=b).fixed_decimals(0)).labelled_by(l.id);
-                    });
-                };
-                match ajuste {
-                    Ajuste::Desenfoque { radio } => s("Radio", radio, 0.0, 200.0),
-                    Ajuste::Enfocar { radio, cantidad } => {
-                        s("Radio", radio, 1.0, 50.0);
-                        s("Cantidad", cantidad, 0.0, 300.0);
+                let libre = !self.aceptando;
+                ui.add_enabled_ui(libre, |ui| ajustes::controles(ui, ajuste));
+                let fin = ui.horizontal(|ui| {
+                    let fin = botones(ui, "Aplicar");
+                    ui.add_enabled_ui(libre, |ui| ajustes::restablecer(ui, ajuste));
+                    if self.calculo.is_some() {
+                        ui.spinner();
                     }
-                    Ajuste::Pixelar { lado } => {
-                        let mut v = *lado as f32;
-                        s("Tamaño", &mut v, 1.0, 200.0);
-                        *lado = v.round() as i32;
-                    }
-                    Ajuste::BrilloContraste { brillo, contraste } => {
-                        s("Brillo", brillo, -100.0, 100.0);
-                        s("Contraste", contraste, -100.0, 100.0);
-                    }
-                    Ajuste::TonoSaturacion { tono, saturacion, luz } => {
-                        s("Tono", tono, -180.0, 180.0);
-                        s("Saturación", saturacion, -100.0, 100.0);
-                        s("Luz", luz, -100.0, 100.0);
-                    }
-                    _ => {}
-                }
+                    fin
+                });
                 *pendiente |= antes != *ajuste;
-                botones(ui, "Aplicar")
+                fin.inner
             }
             Dialogo::Cerrar(id) => {
                 let id = *id;
