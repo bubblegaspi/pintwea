@@ -1,5 +1,6 @@
 use crate::documento::MAX_LADO;
 use crate::{Capa, Documento, Mezcla, Px};
+use image::codecs::jpeg::{JpegEncoder, PixelDensity};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbaImage};
 use rayon::prelude::*;
 use std::fs::File;
@@ -35,7 +36,42 @@ pub fn abrir_datos(datos: &[u8]) -> Res<Documento> {
     if datos.starts_with(b"PK") { leer_ora(Cursor::new(datos)) } else { leer_imagen(Cursor::new(datos)) }
 }
 
-fn leer_imagen(f: impl BufRead + Seek) -> Res<Documento> {
+/// Ancho y alto de un archivo de imagen, leyendo solo la cabecera.
+pub fn medidas(ruta: &Path) -> Option<(usize, usize)> {
+    let (w, h) = image::image_dimensions(ruta).ok()?;
+    Some((w as usize, h as usize))
+}
+
+/// Pixeles por pulgada que declara la cabecera de un PNG o JPG (JFIF).
+fn resolucion(mut f: impl BufRead + Seek) -> Option<f32> {
+    let mut c = [0; 16];
+    f.read_exact(&mut c).ok()?;
+    if c.starts_with(b"\x89PNG") {
+        f.rewind().ok()?;
+        let lector = png::Decoder::new(f).read_info().ok()?;
+        let d = lector.info().pixel_dims?;
+        return matches!(d.unit, png::Unit::Meter).then(|| ppp_valida(d.xppu as f32 * 0.0254))?;
+    }
+    if c.starts_with(&[0xFF, 0xD8, 0xFF, 0xE0]) && &c[6..11] == b"JFIF\0" {
+        let x = u16::from_be_bytes([c[14], c[15]]) as f32;
+        return match c[13] {
+            1 => ppp_valida(x),
+            2 => ppp_valida(x * 2.54),
+            _ => None,
+        };
+    }
+    None
+}
+
+fn ppp_valida(v: f32) -> Option<f32> {
+    // En PNG va en pixeles por metro: 96 vuelve como 96,012.
+    let v = if (v - v.round()).abs() < 0.02 { v.round() } else { v };
+    (1.0..=10000.0).contains(&v).then_some(v)
+}
+
+fn leer_imagen(mut f: impl BufRead + Seek) -> Res<Documento> {
+    let ppp = resolucion(&mut f);
+    f.rewind().map_err(txt)?;
     let lector = ImageReader::new(f).with_guessed_format().map_err(txt)?;
     let mut dec = lector.into_decoder().map_err(txt)?;
     let (w, h) = dec.dimensions();
@@ -47,7 +83,9 @@ fn leer_imagen(f: impl BufRead + Seek) -> Res<Documento> {
     let mut img = DynamicImage::from_decoder(dec).map_err(txt)?;
     img.apply_orientation(giro);
     let (w, h, pix) = a_pixeles(img);
-    Ok(Documento::de_capas(w, h, vec![Capa::desde_pixeles("Fondo", w, h, &pix)]))
+    let mut d = Documento::de_capas(w, h, vec![Capa::desde_pixeles("Fondo", w, h, &pix)]);
+    d.ppp = ppp.unwrap_or(d.ppp);
+    Ok(d)
 }
 
 /// Guarda segun la extension. Escribe primero a un archivo temporal para no estropear
@@ -67,10 +105,11 @@ pub fn guardar(doc: &Documento, ruta: &Path) -> Res<()> {
                     [q[0], q[1], q[2]]
                 })
                 .collect();
-            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut datos, 95)
-                .encode(&v, doc.w as u32, doc.h as u32, image::ExtendedColorType::Rgb8)
-                .map_err(txt)?;
+            let mut jpg = JpegEncoder::new_with_quality(&mut datos, 95);
+            jpg.set_pixel_density(PixelDensity::dpi(doc.ppp.round() as u16));
+            jpg.encode(&v, doc.w as u32, doc.h as u32, image::ExtendedColorType::Rgb8).map_err(txt)?;
         }
+        "png" => escribir_png(doc, &mut datos)?,
         e => {
             let f = ImageFormat::from_extension(e).ok_or(format!("No sé guardar en formato «{e}»"))?;
             a_imagen(&doc.componer()).write_to(&mut datos, f).map_err(txt)?;
@@ -109,6 +148,19 @@ fn png(img: &RgbaImage) -> Res<Vec<u8>> {
     Ok(v.into_inner())
 }
 
+/// La imagen compuesta, con su resolucion (bloque pHYs).
+fn escribir_png(doc: &Documento, salida: impl Write) -> Res<()> {
+    let mut e = png::Encoder::new(salida, doc.w as u32, doc.h as u32);
+    e.set_color(png::ColorType::Rgba);
+    e.set_depth(png::BitDepth::Eight);
+    e.set_compression(png::Compression::Fast);
+    let n = (doc.ppp / 0.0254).round() as u32;
+    e.set_pixel_dims(Some(png::PixelDimensions { xppu: n, yppu: n, unit: png::Unit::Meter }));
+    let mut w = e.write_header().map_err(txt)?;
+    w.write_image_data(doc.componer().pixeles().as_flattened()).map_err(txt)?;
+    w.finish().map_err(txt)
+}
+
 fn xml(s: &str) -> String {
     s.chars()
         .filter(|c| !c.is_control())
@@ -145,8 +197,10 @@ fn escribir_ora(doc: &Documento, salida: impl Write + Seek) -> Res<()> {
         );
     }
     let stack = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<image version=\"0.0.3\" w=\"{}\" h=\"{}\">\n <stack>\n{pila} </stack>\n</image>\n",
-        doc.w, doc.h
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<image version=\"0.0.3\" w=\"{}\" h=\"{}\" xres=\"{res}\" yres=\"{res}\">\n <stack>\n{pila} </stack>\n</image>\n",
+        doc.w,
+        doc.h,
+        res = doc.ppp.round()
     );
     poner("stack.xml", stack.as_bytes())?;
     let todo = a_imagen(&doc.componer());
@@ -203,5 +257,6 @@ fn leer_ora(f: impl Read + Seek) -> Res<Documento> {
     if let Some(i) = activa {
         d.activa = n - 1 - i;
     }
+    d.ppp = raiz.attribute("xres").and_then(|v| v.parse().ok()).and_then(ppp_valida).unwrap_or(d.ppp);
     Ok(d)
 }

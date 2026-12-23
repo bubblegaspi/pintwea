@@ -505,3 +505,23 @@ fn iman_al_mover_y_estirar() {
     assert_eq!(guias, [None, Some(100.0)]);
     assert!((f.limites()[1][1] - 100.0).abs() < 1e-3);
 }
+
+#[test]
+fn la_resolucion_se_guarda_y_se_lee() {
+    let dir = std::env::temp_dir().join(format!("lienzo-ppp-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut d = Documento::nuevo(5, 3, Some(ROJO));
+    assert_eq!(d.ppp, 96.0);
+    for ppp in [96.0, 300.0, 72.0] {
+        d.ppp = ppp;
+        for nombre in ["a.png", "a.jpg", "a.ora"] {
+            let r = dir.join(nombre);
+            archivo::guardar(&d, &r).unwrap();
+            let l = archivo::abrir(&r).unwrap();
+            assert_eq!((l.w, l.h, l.ppp), (5, 3, ppp), "{nombre}");
+        }
+    }
+    assert_eq!(archivo::abrir(&dir.join("a.png")).unwrap().color_en(4, 2), ROJO);
+    assert_eq!(archivo::medidas(&dir.join("a.png")), Some((5, 3)));
+    std::fs::remove_dir_all(dir).unwrap();
+}

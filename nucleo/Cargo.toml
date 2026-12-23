@@ -6,5 +6,6 @@ edition.workspace = true
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif"] }
 rayon = "1.12"
+png = "0.18"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 roxmltree = "0.21"

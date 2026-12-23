@@ -2065,6 +2065,7 @@ name = "nucleo"
 version = "0.1.0"
 dependencies = [
  "image",
+ "png",
  "rayon",
  "roxmltree",
  "zip",

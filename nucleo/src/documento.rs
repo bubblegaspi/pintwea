@@ -5,6 +5,8 @@ use std::sync::Arc;
 
 /// Tope por lado, para no pedir memoria absurda.
 pub const MAX_LADO: usize = 16384;
+/// Resolucion de una imagen que no dice otra cosa, en pixeles por pulgada.
+pub const PPP: f32 = 96.0;
 
 #[derive(Clone)]
 pub struct Documento {
@@ -14,6 +16,8 @@ pub struct Documento {
     pub capas: Vec<Capa>,
     pub activa: usize,
     pub seleccion: Option<Arc<Mascara>>,
+    /// Pixeles por pulgada; solo importa al imprimir.
+    pub ppp: f32,
 }
 
 impl Documento {
@@ -29,7 +33,7 @@ impl Documento {
     pub fn de_capas(w: usize, h: usize, capas: Vec<Capa>) -> Self {
         assert!(!capas.is_empty());
         let activa = capas.len() - 1;
-        Self { w, h, capas, activa, seleccion: None }
+        Self { w, h, capas, activa, seleccion: None, ppp: PPP }
     }
 
     pub fn area(&self) -> Area {
