@@ -49,12 +49,12 @@ fn inicial(a: &Ajuste) -> Option<Ajuste> {
 pub fn controles(ui: &mut Ui, a: &mut Ajuste) {
     match a {
         Ajuste::Desenfoque { radio, borde } => {
-            fila(ui, "Radio", radio, 0.0..=200.0);
+            fila_px(ui, "Radio", radio, 0.0..=200.0);
             bordes(ui, borde);
         }
         Ajuste::Movimiento { angulo, distancia, centrado, calidad, borde } => {
             dial(ui, "Ángulo", angulo);
-            fila(ui, "Distancia", distancia, 1.0..=200.0);
+            fila_px(ui, "Distancia", distancia, 1.0..=200.0);
             ui.checkbox(centrado, "Centrado").on_hover_text("Hacia los dos lados en lugar de uno solo");
             fila_calidad(ui, calidad);
             bordes(ui, borde);
@@ -75,7 +75,7 @@ pub fn controles(ui: &mut Ui, a: &mut Ajuste) {
             ui.add_enabled_ui(*direccion != Direccion::Fuera, |ui| bordes(ui, borde));
         }
         Ajuste::Lente { radio, brillo, lados, giro, calidad, borde } => {
-            fila(ui, "Radio", radio, 1.0..=100.0);
+            fila_px(ui, "Radio", radio, 1.0..=100.0);
             fila(ui, "Realce de luces", brillo, 0.0..=100.0);
             lista(ui, "Forma", lados, &FORMAS);
             ui.add_enabled_ui(*lados >= 3, |ui| dial(ui, "Rotación", giro));
@@ -83,16 +83,16 @@ pub fn controles(ui: &mut Ui, a: &mut Ajuste) {
             bordes(ui, borde);
         }
         Ajuste::Superficie { radio, umbral } => {
-            fila(ui, "Radio", radio, 1.0..=100.0);
+            fila_px(ui, "Radio", radio, 1.0..=100.0);
             fila(ui, "Umbral", umbral, 1.0..=100.0);
         }
         Ajuste::Fragmentos { cantidad, distancia, giro } => {
             fila(ui, "Fragmentos", cantidad, 2.0..=50.0);
-            fila(ui, "Distancia", distancia, 0.0..=100.0);
+            fila_px(ui, "Distancia", distancia, 0.0..=100.0);
             dial(ui, "Rotación", giro);
         }
         Ajuste::Mediana { radio, percentil } => {
-            fila(ui, "Radio", radio, 1.0..=100.0);
+            fila_px(ui, "Radio", radio, 1.0..=100.0);
             fila(ui, "Percentil", percentil, 0.0..=100.0);
         }
         Ajuste::Ruido { intensidad, saturacion, cobertura, semilla } => {
@@ -104,16 +104,16 @@ pub fn controles(ui: &mut Ui, a: &mut Ajuste) {
             }
         }
         Ajuste::ReducirRuido { radio, fuerza } => {
-            fila(ui, "Radio", radio, 1.0..=100.0);
+            fila_px(ui, "Radio", radio, 1.0..=100.0);
             fila(ui, "Fuerza", fuerza, 0.0..=100.0);
         }
         Ajuste::Enfocar { radio, cantidad } => {
-            fila(ui, "Radio", radio, 1.0..=50.0);
+            fila_px(ui, "Radio", radio, 1.0..=50.0);
             fila(ui, "Cantidad", cantidad, 0.0..=300.0);
         }
         Ajuste::Pixelar { lado } => {
             let mut v = *lado as f32;
-            fila(ui, "Tamaño", &mut v, 1.0..=200.0);
+            fila_px(ui, "Tamaño", &mut v, 1.0..=200.0);
             *lado = v.round() as i32;
         }
         Ajuste::BrilloContraste { brillo, contraste } => {
@@ -159,6 +159,16 @@ fn fila(ui: &mut Ui, t: &str, v: &mut f32, r: std::ops::RangeInclusive<f32>) {
         let l = etiqueta(ui, t);
         ui.spacing_mut().slider_width = 150.0;
         ui.add(Slider::new(v, r).fixed_decimals(0)).labelled_by(l.id);
+    });
+}
+
+/// Como `fila`, pero en pixeles: el numero tambien cambia con las flechas y la rueda.
+fn fila_px(ui: &mut Ui, t: &str, v: &mut f32, r: std::ops::RangeInclusive<f32>) {
+    ui.horizontal(|ui| {
+        let l = etiqueta(ui, t);
+        ui.spacing_mut().slider_width = 150.0;
+        ui.add(Slider::new(v, r.clone()).fixed_decimals(0).show_value(false)).labelled_by(l.id);
+        crate::numero::px(ui, v, r).accessible_name(format!("{t}, valor"));
     });
 }
 

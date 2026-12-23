@@ -335,6 +335,7 @@ fn par(ui: &mut egui::Ui, a: &mut Tono, b: &mut Tono, e: &mut EstadoColor, cuadr
 
 /// Codigo hexadecimal y eleccion entre rueda y cuadro.
 fn codigo(ui: &mut egui::Ui, t: &mut Tono, e: &mut EstadoColor) {
+    ui.spacing_mut().interact_size.y = 20.0;
     ui.horizontal(|ui| {
         let l = ui.label("#");
         let id = ui.make_persistent_id("hex");

@@ -54,6 +54,28 @@ fn trazo_no_acumula_opacidad_y_respeta_seleccion() {
 }
 
 #[test]
+fn pincel_mas_grande_que_la_imagen() {
+    // Los bloques ya cubiertos se saltan: el resultado tiene que ser el mismo que de una sola vez.
+    let base = Capa::nueva("a", 300, 200);
+    let puntos = [[-900.0, 50.0], [-500.0, 90.0], [-420.0, 100.0], [150.0, 100.0], [400.0, 20.0]];
+    for (diametro, dureza) in [(65535.0, 1.0), (1000.0, 1.0), (1000.0, 0.2)] {
+        let punta = Punta { diametro, dureza, opacidad: 128, suavizado: true };
+        let pintar = |v: &[[f32; 2]]| {
+            let (mut c, mut t) = (base.clone(), Trazo::nuevo(&base, Tinta::Color(ROJO), punta));
+            v.iter().for_each(|p| t.hasta(&mut c, None, *p));
+            c
+        };
+        let c = pintar(&puntos);
+        assert_eq!(c.px(150, 100), [255, 0, 0, 128], "repasar no suma opacidad");
+        let repetido: Vec<_> = puntos.iter().chain(puntos.iter().rev()).copied().collect();
+        assert_eq!(pintar(&repetido).pixeles(), c.pixeles());
+        if diametro == 65535.0 {
+            assert!(c.pixeles().iter().all(|p| *p == [255, 0, 0, 128]), "cubre hasta las esquinas");
+        }
+    }
+}
+
+#[test]
 fn trazo_suave_cae_hacia_el_borde_sin_huecos() {
     let mut d = Documento::nuevo(300, 100, None);
     let mut t = Trazo::nuevo(d.capa(), Tinta::Color(ROJO), Punta { dureza: 0.0, ..dura(40.0) });

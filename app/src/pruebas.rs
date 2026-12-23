@@ -12,6 +12,7 @@ mod clonar;
 mod curvas;
 mod formatos;
 mod juntas;
+mod numeros;
 mod recuperar;
 mod texto;
 

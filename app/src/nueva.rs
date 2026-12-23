@@ -392,23 +392,25 @@ impl Nueva {
         let enfocar = i == 0 && self.enfocar && !ui.is_sizing_pass();
         let vuelta = self.vuelta;
         let m = &mut self.m;
-        let campo = DragValue::from_get_set(|v: Option<f64>| {
-            if let Some(v) = v
-                && v.round() as usize != m.px[i]
-            {
-                m.poner_px(i, v.round() as usize);
-            }
-            m.px[i] as f64
-        })
-        .range(1.0..=tope)
-        .max_decimals(0);
         ui.push_id((i, vuelta), |ui| {
             celda(ui, CAMPO, |ui| {
                 if enfocar {
                     let id = ui.next_auto_id();
                     ui.memory_mut(|m| m.request_focus(id));
                 }
-                ui.add(campo).accessible_name(nombre);
+                let n = crate::numero::pasos(ui);
+                if n != 0.0 {
+                    m.poner_px(i, (m.px[i] as f64 + n).clamp(1.0, tope) as usize);
+                }
+                let campo = DragValue::from_get_set(|v: Option<f64>| {
+                    if let Some(v) = v
+                        && v.round() as usize != m.px[i]
+                    {
+                        m.poner_px(i, v.round() as usize);
+                    }
+                    m.px[i] as f64
+                });
+                ui.add(campo.range(1.0..=tope).max_decimals(0)).accessible_name(nombre);
             });
         });
         if enfocar {

@@ -764,9 +764,8 @@ pub fn opciones(ui: &mut Ui, lista: &mut Lista, op: &mut Opciones) {
     lista_fuentes(ui, lista, &mut e.familia);
     ui.add_space(4.0);
     let l = ui.label("Tamaño");
-    let campo = egui::DragValue::new(&mut e.tam).range(TAM_MIN..=TAM_MAX).speed(0.5).max_decimals(0).suffix(" px");
-    ui.add_sized([62.0, 22.0], campo).labelled_by(l.id);
-    let flecha = ui.add_sized([20.0, 22.0], egui::Button::new("")).accessible_name("Tamaños habituales");
+    crate::numero::px(ui, &mut e.tam, TAM_MIN..=TAM_MAX).labelled_by(l.id);
+    let flecha = ui.add_sized([20.0, 24.0], egui::Button::new("")).accessible_name("Tamaños habituales");
     let c = flecha.rect.center();
     let v = [(-4.0, -2.0), (4.0, -2.0), (0.0, 2.5)].map(|(x, y)| c + vec2(x, y));
     ui.painter().add(Shape::convex_polygon(v.to_vec(), ui.visuals().text_color(), Stroke::NONE));

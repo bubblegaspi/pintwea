@@ -43,6 +43,8 @@ pub struct Trazo {
     punta: Punta,
     cobertura: Vec<Option<Cobertura>>,
     borroso: Vec<Option<Box<Bloque>>>,
+    /// Bloques cubiertos del todo: el trazo ya no puede cambiarlos.
+    lleno: Vec<bool>,
     ultimo: Option<[f32; 2]>,
 }
 
@@ -56,6 +58,7 @@ impl Trazo {
             punta,
             cobertura: vec![None; n],
             borroso: vec![None; n],
+            lleno: vec![false; n],
             ultimo: None,
         }
     }
@@ -150,7 +153,7 @@ impl Trazo {
         let trabajo: Vec<_> = capa
             .bloques_en(caja)
             .into_iter()
-            .filter(|&i| toca(capa.area_bloque(i)))
+            .filter(|&i| !self.lleno[i] && toca(capa.area_bloque(i)))
             .map(|i| {
                 let c = self.cobertura[i].take().unwrap_or_else(|| Box::new([0; LADO * LADO]));
                 (i, c, self.borroso[i].take(), capa.bloques[i].clone())
@@ -166,6 +169,9 @@ impl Trazo {
                 for y in z.y0..z.y1 {
                     for x in z.x0..z.x1 {
                         let k = (y - ab.y0) as usize * LADO + (x - ab.x0) as usize;
+                        if cob[k] == 255 {
+                            continue;
+                        }
                         let c = cubre(x, y);
                         if c <= cob[k] {
                             continue;
@@ -198,6 +204,7 @@ impl Trazo {
             })
             .collect();
         for (i, c, b, bloque) in hecho {
+            self.lleno[i] = c.iter().all(|&v| v == 255);
             self.cobertura[i] = Some(c);
             self.borroso[i] = b;
             capa.bloques[i] = bloque;

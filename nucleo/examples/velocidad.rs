@@ -24,7 +24,7 @@ fn main() {
         d.duplicar_capa();
         d.capa_mut().opacidad = 120;
     }
-    for diametro in [20.0, 200.0, 500.0] {
+    for diametro in [20.0, 200.0, 500.0, 2000.0, 65535.0] {
         let punta = Punta { diametro, dureza: 0.5, opacidad: 200, suavizado: true };
         let mut t = Trazo::nuevo(d.capa(), Tinta::Color([255, 0, 0, 255]), punta);
         let mut x = 0.0;
@@ -46,6 +46,13 @@ fn main() {
     let mut t = Trazo::nuevo(d.capa(), Tinta::Difuminar { sigma: 8.0 }, punta);
     let mut x = 0.0;
     medir("pincel difuminar 100 px", 100, || {
+        x += 30.0;
+        t.hasta(d.capa_mut(), None, [x, 1200.0]);
+    });
+    let punta = Punta { diametro: 2000.0, ..punta };
+    let mut t = Trazo::nuevo(d.capa(), Tinta::Difuminar { sigma: 8.0 }, punta);
+    let mut x = 0.0;
+    medir("pincel difuminar 2000 px", 50, || {
         x += 30.0;
         t.hasta(d.capa_mut(), None, [x, 1200.0]);
     });

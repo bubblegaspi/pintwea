@@ -7,6 +7,7 @@ use crate::herramientas::{Herramienta, Opciones};
 use crate::iconos;
 use crate::jpg::Jpg;
 use crate::nueva::Nueva;
+use crate::numero::{self, MAX_PX};
 use crate::pestana::{Entorno, Pestana, miniatura};
 use crate::recordar::Carpetas;
 use crate::recuperar::{self, Abandonada, Memoria, Plazos};
@@ -901,7 +902,7 @@ impl App {
             self.op.diametro = (self.op.diametro - paso).max(1.0);
         }
         if pulsada(Key::CloseBracket) {
-            self.op.diametro = (self.op.diametro + paso).min(500.0);
+            self.op.diametro = (self.op.diametro + paso).min(MAX_PX);
         }
         if pulsada(Key::Enter) {
             self.p().fijar_figura();
@@ -1063,8 +1064,7 @@ impl App {
             let op = &mut self.op;
             if h.es_pincel() {
                 let l = ui.label("Tamaño");
-                ui.add(Slider::new(&mut op.diametro, 1.0..=500.0).logarithmic(true).fixed_decimals(0).suffix(" px"))
-                    .labelled_by(l.id);
+                numero::px(ui, &mut op.diametro, 1.0..=MAX_PX).labelled_by(l.id);
             }
             if matches!(h, Herramienta::Pincel | Herramienta::Borrador | Herramienta::Clonar) {
                 let l = ui.label("Dureza");
@@ -1285,7 +1285,9 @@ impl App {
         let mut elegir = None;
         let mut nombre_nuevo = None;
         let mut reordenar = None;
-        egui::ScrollArea::vertical().id_salt("capas").auto_shrink([false, false]).show(ui, |ui| {
+        // Se puede encoger hasta que quede a la vista una sola fila.
+        let lista = egui::ScrollArea::vertical().id_salt("capas").min_scrolled_height(38.0);
+        lista.auto_shrink([false, false]).show(ui, |ui| {
             let mut filas = vec![];
             for k in (0..p.doc.capas.len()).rev() {
                 let ancho = ui.available_width();
@@ -1581,9 +1583,7 @@ impl App {
 
     fn cuerpo_dialogo(&mut self, ui: &mut Ui, d: &mut Dialogo) -> Fin {
         let lado = |ui: &mut Ui, v: &mut usize, nombre: &str| {
-            ui.add(egui::DragValue::new(v).range(1..=nucleo::documento::MAX_LADO).suffix(" px"))
-                .accessible_name(nombre)
-                .changed()
+            numero::px(ui, v, 1..=nucleo::documento::MAX_LADO).accessible_name(nombre).changed()
         };
         match d {
             Dialogo::Nuevo(n) => n.cuerpo(ui, self.secundario.px()),
@@ -1624,7 +1624,11 @@ impl App {
             }
             Dialogo::Suavizar { radio } => {
                 ui.heading("Difuminar borde de la selección");
-                ui.add(Slider::new(radio, 1.0..=100.0).suffix(" px").text("Radio"));
+                ui.horizontal(|ui| {
+                    let l = ui.label("Radio");
+                    // Mas alla de esto ya no se nota y solo tarda mas.
+                    numero::px(ui, radio, 1.0..=1000.0).labelled_by(l.id);
+                });
                 botones(ui, "Aplicar")
             }
             Dialogo::Ajuste { ajuste, pendiente, .. } => {
@@ -1803,6 +1807,7 @@ impl App {
                         }
                         for (a, b) in [
                             ("[  ]", "Tamaño del pincel"),
+                            ("Flechas o rueda en un número", "Cambiar 1 px; con Ctrl, 10"),
                             ("X", "Intercambiar colores"),
                             ("Ctrl+rueda", "Zoom"),
                             ("Rueda / Mayús+rueda", "Desplazar"),
@@ -2180,6 +2185,8 @@ fn estilo(ctx: &egui::Context) {
         s.spacing.item_spacing = vec2(6.0, 5.0);
         s.spacing.button_padding = vec2(8.0, 4.0);
         s.spacing.slider_width = 110.0;
+        // Lo que mide un boton: asi todo lo de una fila tiene el mismo alto y queda centrado.
+        s.spacing.interact_size.y = 24.0;
         let v = &mut s.visuals;
         // Grises sin tinte: un fondo con color engana al elegir colores.
         let g = Color32::from_gray;

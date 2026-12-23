@@ -10,6 +10,7 @@ mod herramientas;
 mod iconos;
 mod jpg;
 mod nueva;
+mod numero;
 mod pestana;
 #[cfg(test)]
 mod pruebas;

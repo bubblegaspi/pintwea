@@ -1,6 +1,7 @@
 //! Figuras y lineas: mientras no se fijan se pueden mover, estirar y girar, y siempre se vuelven a
 //! dibujar desde su geometria. Se fijan al empezar otra, con Enter o al hacer otra cosa.
 use crate::herramientas::{Accion, Herramienta, Opciones};
+use crate::numero::{self, MAX_PX};
 use crate::pestana::{Entorno, Pestana};
 use eframe::egui::{
     self, Color32, CursorIcon, Key, Modifiers, Painter, Pos2, Rect, Shape, Slider, Stroke, StrokeKind, Ui, vec2,
@@ -573,7 +574,7 @@ fn selector(ui: &mut Ui, elegida: &mut TipoFigura) {
 
 fn grosor(ui: &mut Ui, v: &mut f32) {
     let l = ui.label("Grosor");
-    ui.add(Slider::new(v, 1.0..=500.0).logarithmic(true).fixed_decimals(0).suffix(" px")).labelled_by(l.id);
+    numero::px(ui, v, 1.0..=MAX_PX).labelled_by(l.id);
 }
 
 fn lista<T: Copy + PartialEq>(ui: &mut Ui, nombre: &str, v: &mut T, todos: &[T], texto: fn(T) -> &'static str) {
@@ -618,8 +619,7 @@ pub fn opciones(ui: &mut Ui, op: &mut Opciones) {
     match op.figura {
         TipoFigura::Redondeado | TipoFigura::Bocadillo => {
             let l = ui.label("Radio");
-            ui.add(Slider::new(&mut op.radio, 1.0..=500.0).logarithmic(true).fixed_decimals(0).suffix(" px"))
-                .labelled_by(l.id);
+            numero::px(ui, &mut op.radio, 1.0..=MAX_PX).labelled_by(l.id);
         }
         TipoFigura::Estrella => {
             let l = ui.label("Puntas");
