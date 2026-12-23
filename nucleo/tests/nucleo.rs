@@ -183,7 +183,14 @@ fn degradado_y_formas() {
     let mut d = Documento::nuevo(100, 100, None);
     let base = d.capa().clone();
     for elipse in [false, true] {
-        let f = Forma { elipse, desde: [80.0, 80.0], hasta: [20.0, 20.0], grosor: 4.0, borde: Some(ROJO), relleno: Some(AZUL) };
+        let f = Forma {
+            elipse,
+            desde: [80.0, 80.0],
+            hasta: [20.0, 20.0],
+            grosor: 4.0,
+            borde: Some(ROJO),
+            relleno: Some(AZUL),
+        };
         figuras::forma(d.capa_mut(), &base, None, f);
         assert_eq!(d.capa().px(50, 50), AZUL);
         assert_eq!(d.capa().px(20, 50), ROJO);

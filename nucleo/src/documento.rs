@@ -87,9 +87,7 @@ impl Documento {
     }
 
     pub fn color_en(&self, x: i32, y: i32) -> Px {
-        self.capas.iter().filter(|c| c.visible).fold(NADA, |p, c| {
-            sobre(p, con_alfa(c.px(x, y), c.opacidad), c.mezcla)
-        })
+        self.capas.iter().filter(|c| c.visible).fold(NADA, |p, c| sobre(p, con_alfa(c.px(x, y), c.opacidad), c.mezcla))
     }
 
     // ---- Seleccion ----

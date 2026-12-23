@@ -4,7 +4,10 @@ use crate::herramientas::{Herramienta, Opciones};
 use crate::iconos;
 use crate::pestana::{Entorno, Pestana};
 use crate::vista::Texturas;
-use eframe::egui::{self, Align, Color32, ColorImage, Key, KeyboardShortcut as Atajo, Layout, Modifiers, Panel, Rect, RichText, Sense, Slider, Stroke, TextureHandle, TextureOptions, Ui, vec2};
+use eframe::egui::{
+    self, Align, Color32, ColorImage, Key, KeyboardShortcut as Atajo, Layout, Modifiers, Panel, Rect, RichText, Sense,
+    Slider, Stroke, TextureHandle, TextureOptions, Ui, vec2,
+};
 use nucleo::filtros::Ajuste;
 use nucleo::{Capa, Combinar, Documento, Mezcla, archivo};
 use std::path::{Path, PathBuf};
@@ -36,12 +39,45 @@ pub enum Dialogo {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Orden {
-    Nuevo, Abrir, Guardar, GuardarComo, Cerrar, Salir,
-    Deshacer, Rehacer, Cortar, Copiar, CopiarTodo, Pegar, Borrar, Rellenar, Todo, Nada, Invertir, SuavizarSel,
-    Recortar, Redimensionar, TamanoLienzo, GirarDer, GirarIzq, VoltearH, VoltearV, Aplanar,
-    CapaNueva, CapaDuplicar, CapaBorrar, CapaFusionar, CapaSubir, CapaBajar, CapaVoltearH, CapaVoltearV,
+    Nuevo,
+    Abrir,
+    Guardar,
+    GuardarComo,
+    Cerrar,
+    Salir,
+    Deshacer,
+    Rehacer,
+    Cortar,
+    Copiar,
+    CopiarTodo,
+    Pegar,
+    Borrar,
+    Rellenar,
+    Todo,
+    Nada,
+    Invertir,
+    SuavizarSel,
+    Recortar,
+    Redimensionar,
+    TamanoLienzo,
+    GirarDer,
+    GirarIzq,
+    VoltearH,
+    VoltearV,
+    Aplanar,
+    CapaNueva,
+    CapaDuplicar,
+    CapaBorrar,
+    CapaFusionar,
+    CapaSubir,
+    CapaBajar,
+    CapaVoltearH,
+    CapaVoltearV,
     Ajustar(Ajuste),
-    ZoomMas, ZoomMenos, ZoomReal, ZoomAjustar,
+    ZoomMas,
+    ZoomMenos,
+    ZoomReal,
+    ZoomAjustar,
     Atajos,
 }
 
@@ -143,7 +179,11 @@ impl App {
 
     pub fn agregar(&mut self, nombre: String, ruta: Option<PathBuf>, doc: Documento) {
         // La imagen en blanco del arranque se reemplaza si no se toco.
-        if ruta.is_some() && self.pestanas.len() == 1 && self.pestanas[0].ruta.is_none() && self.pestanas[0].hist.pasos().len() == 1 {
+        if ruta.is_some()
+            && self.pestanas.len() == 1
+            && self.pestanas[0].ruta.is_none()
+            && self.pestanas[0].hist.pasos().len() == 1
+        {
             self.pestanas.clear();
         }
         self.siguiente_id += 1;
@@ -235,7 +275,10 @@ impl App {
                 ruta.set_extension(if con_capas { "ora" } else { "png" });
                 if ruta.exists() {
                     // El dialogo solo pregunto por el nombre sin extension.
-                    let r = Err(format!("Ya existe {}. Escribe el nombre con su extensión para reemplazarlo.", ruta.display()));
+                    let r = Err(format!(
+                        "Ya existe {}. Escribe el nombre con su extensión para reemplazarlo.",
+                        ruta.display()
+                    ));
                     return Mensaje::Guardada { id, paso, ruta, r };
                 }
             }
@@ -598,7 +641,11 @@ impl App {
             ui.menu_button("Ajustes", |ui| {
                 ui.set_min_width(190.0);
                 op(ui, "Brillo y contraste…", Orden::Ajustar(Ajuste::BrilloContraste { brillo: 0.0, contraste: 0.0 }));
-                op(ui, "Tono y saturación…", Orden::Ajustar(Ajuste::TonoSaturacion { tono: 0.0, saturacion: 0.0, luz: 0.0 }));
+                op(
+                    ui,
+                    "Tono y saturación…",
+                    Orden::Ajustar(Ajuste::TonoSaturacion { tono: 0.0, saturacion: 0.0, luz: 0.0 }),
+                );
                 ui.separator();
                 op(ui, "Blanco y negro", Orden::Ajustar(Ajuste::Grises));
                 op(ui, "Sepia", Orden::Ajustar(Ajuste::Sepia));
@@ -669,7 +716,8 @@ impl App {
                     ui.selectable_value(&mut op.a_transparente, true, "Primario a transparente");
                 }
                 Herramienta::Rectangulo | Herramienta::Elipse => {
-                    for (n, b, r) in [("Borde", true, false), ("Relleno", false, true), ("Borde y relleno", true, true)] {
+                    for (n, b, r) in [("Borde", true, false), ("Relleno", false, true), ("Borde y relleno", true, true)]
+                    {
                         if ui.selectable_label((op.con_borde, op.con_relleno) == (b, r), n).clicked() {
                             (op.con_borde, op.con_relleno) = (b, r);
                         }
@@ -713,7 +761,9 @@ impl App {
                     if r.clicked() {
                         ir = Some(i);
                     }
-                    if ui.add(egui::Button::new("×").frame(false)).on_hover_text("Cerrar imagen").clicked() || r.middle_clicked() {
+                    if ui.add(egui::Button::new("×").frame(false)).on_hover_text("Cerrar imagen").clicked()
+                        || r.middle_clicked()
+                    {
                         cerrar = Some(p.id);
                     }
                     ui.add_space(6.0);
@@ -846,7 +896,9 @@ impl App {
                 let ojo = Rect::from_center_size(r.left_center() + vec2(16.0, 0.0), vec2(26.0, 30.0));
                 let ro = ui.interact(ojo, resp.id.with("ojo"), Sense::click()).on_hover_text("Mostrar u ocultar");
                 let visible = p.doc.capas[k].visible;
-                ro.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, visible, format!("Ver {nombre}")));
+                ro.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::CheckBox, true, visible, format!("Ver {nombre}"))
+                });
                 let texto = ui.visuals().text_color();
                 let c = if visible { texto } else { texto.gamma_multiply(0.45) };
                 iconos::ojo(ui.painter(), Rect::from_center_size(ojo.center(), vec2(17.0, 17.0)), visible, c);
@@ -867,7 +919,9 @@ impl App {
                 let zona = Rect::from_min_max(r.min + vec2(82.0, 0.0), r.max - vec2(4.0, 0.0));
                 match &mut self.renombrando {
                     Some((j, texto)) if *j == k => {
-                        let e = ui.put(zona.shrink2(vec2(0.0, 8.0)), egui::TextEdit::singleline(texto)).accessible_name("Nombre de la capa");
+                        let e = ui
+                            .put(zona.shrink2(vec2(0.0, 8.0)), egui::TextEdit::singleline(texto))
+                            .accessible_name("Nombre de la capa");
                         if e.lost_focus() {
                             nombre_nuevo = Some((k, texto.clone(), ui.input(|i| i.key_pressed(Key::Escape))));
                         } else {
@@ -975,16 +1029,19 @@ impl App {
         let p = &mut self.pestanas[self.actual];
         let mut ir = None;
         let pos = p.hist.pos();
-        egui::ScrollArea::vertical().id_salt("historial").auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 1.0;
-            for (i, paso) in p.hist.pasos().iter().enumerate() {
-                let t = RichText::new(&paso.nombre);
-                let t = if i > pos { t.weak().italics() } else { t };
-                if ui.selectable_label(i == pos, t).clicked() {
-                    ir = Some(i);
+        egui::ScrollArea::vertical().id_salt("historial").auto_shrink([false, false]).stick_to_bottom(true).show(
+            ui,
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                for (i, paso) in p.hist.pasos().iter().enumerate() {
+                    let t = RichText::new(&paso.nombre);
+                    let t = if i > pos { t.weak().italics() } else { t };
+                    if ui.selectable_label(i == pos, t).clicked() {
+                        ir = Some(i);
+                    }
                 }
-            }
-        });
+            },
+        );
         if let Some(i) = ir {
             p.viajar(|h| Some(h.ir_a(i)));
         }
@@ -1043,7 +1100,11 @@ impl App {
         };
         if ajuste {
             // Ventana suelta para poder ver la imagen mientras se mueven los controles.
-            egui::Window::new("ajuste").title_bar(false).resizable(false).default_pos([90.0, 110.0]).show(ctx, contenido);
+            egui::Window::new("ajuste")
+                .title_bar(false)
+                .resizable(false)
+                .default_pos([90.0, 110.0])
+                .show(ctx, contenido);
         } else {
             egui::Modal::new(egui::Id::unique("dialogo")).show(ctx, &mut contenido);
         }
@@ -1063,7 +1124,9 @@ impl App {
 
     fn cuerpo_dialogo(&mut self, ui: &mut Ui, d: &mut Dialogo) -> Fin {
         let lado = |ui: &mut Ui, v: &mut usize, nombre: &str| {
-            ui.add(egui::DragValue::new(v).range(1..=nucleo::documento::MAX_LADO).suffix(" px")).accessible_name(nombre).changed()
+            ui.add(egui::DragValue::new(v).range(1..=nucleo::documento::MAX_LADO).suffix(" px"))
+                .accessible_name(nombre)
+                .changed()
         };
         match d {
             Dialogo::Nuevo { w, h, transparente } => {
@@ -1101,7 +1164,11 @@ impl App {
                     for y in -1..=1 {
                         for x in -1..=1 {
                             let t = if *ancla == (x, y) { "×" } else { " " };
-                            if ui.add_sized([26.0, 26.0], egui::Button::selectable(*ancla == (x, y), t)).accessible_name(format!("Ancla {x}, {y}")).clicked() {
+                            if ui
+                                .add_sized([26.0, 26.0], egui::Button::selectable(*ancla == (x, y), t))
+                                .accessible_name(format!("Ancla {x}, {y}"))
+                                .clicked()
+                            {
                                 *ancla = (x, y);
                             }
                         }
@@ -1186,7 +1253,11 @@ impl App {
             Dialogo::Error(e) => {
                 ui.heading("Algo salió mal");
                 ui.label(e.as_str());
-                if ui.button("Entendido").clicked() || ui.input(|i| i.key_pressed(Key::Enter)) { Fin::Cancelar } else { Fin::Seguir }
+                if ui.button("Entendido").clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                    Fin::Cancelar
+                } else {
+                    Fin::Seguir
+                }
             }
             Dialogo::Atajos => {
                 ui.heading("Atajos de teclado");
@@ -1229,9 +1300,9 @@ impl App {
             Dialogo::Nuevo { w, h, transparente } => {
                 self.agregar("Sin título".into(), None, Documento::nuevo(w, h, (!transparente).then_some([255; 4])));
             }
-            Dialogo::Redimensionar { w, h, suave, .. } => self.p().editar("Cambiar tamaño", |d| {
-                (w, h) != (d.w, d.h) && hecho(d.redimensionar(w, h, suave))
-            }),
+            Dialogo::Redimensionar { w, h, suave, .. } => {
+                self.p().editar("Cambiar tamaño", |d| (w, h) != (d.w, d.h) && hecho(d.redimensionar(w, h, suave)))
+            }
             Dialogo::Lienzo { w, h, ancla } => self.p().editar("Tamaño del lienzo", |d| {
                 let lugar = |a: i32, nuevo: usize, viejo: usize| (nuevo as i32 - viejo as i32) * (a + 1) / 2;
                 (w, h) != (d.w, d.h) && hecho(d.cambiar_lienzo(w, h, lugar(ancla.0, w, d.w), lugar(ancla.1, h, d.h)))
@@ -1256,7 +1327,10 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.recibir();
-        if ctx.input(|i| i.viewport().close_requested()) && !self.salir && self.pestanas.iter().any(|p| p.hist.modificado()) {
+        if ctx.input(|i| i.viewport().close_requested())
+            && !self.salir
+            && self.pestanas.iter().any(|p| p.hist.modificado())
+        {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             // Un ajuste a medias se descarta antes de preguntar.
             if let Some(Dialogo::Ajuste { base, .. }) = self.dialogo.take() {

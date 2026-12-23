@@ -84,13 +84,27 @@ pub fn desenfocar(base: &Capa, area: Area, sigma: f32) -> Recorte {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Ajuste {
-    Desenfoque { radio: f32 },
-    Enfocar { radio: f32, cantidad: f32 },
-    Pixelar { lado: i32 },
+    Desenfoque {
+        radio: f32,
+    },
+    Enfocar {
+        radio: f32,
+        cantidad: f32,
+    },
+    Pixelar {
+        lado: i32,
+    },
     /// Ambos de -100 a 100.
-    BrilloContraste { brillo: f32, contraste: f32 },
+    BrilloContraste {
+        brillo: f32,
+        contraste: f32,
+    },
     /// Tono en grados; saturacion y luz de -100 a 100.
-    TonoSaturacion { tono: f32, saturacion: f32, luz: f32 },
+    TonoSaturacion {
+        tono: f32,
+        saturacion: f32,
+        luz: f32,
+    },
     Invertir,
     Grises,
     Sepia,
@@ -174,7 +188,8 @@ impl Ajuste {
             Ajuste::TonoSaturacion { tono, saturacion, luz } => {
                 let f = move |c: [f32; 3]| {
                     let (h, s, l) = a_hsl(c);
-                    let s = if saturacion > 0.0 { s * (1.0 + saturacion / 50.0) } else { s * (1.0 + saturacion / 100.0) };
+                    let s =
+                        if saturacion > 0.0 { s * (1.0 + saturacion / 50.0) } else { s * (1.0 + saturacion / 100.0) };
                     let c = de_hsl((h + tono).rem_euclid(360.0), s.min(1.0), l);
                     let k = luz / 100.0;
                     c.map(|v| if k >= 0.0 { v + (255.0 - v) * k } else { v * (1.0 + k) })

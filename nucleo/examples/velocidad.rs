@@ -33,8 +33,11 @@ fn main() {
             x += 30.0;
             t.hasta(d.capa_mut(), None, [x, 300.0 + (x / 90.0).sin() * 200.0]);
             use rayon::prelude::*;
-            let n: usize = (0..d.capas[0].bloques.len()).into_par_iter().filter(|&i| !d.mismo_bloque(&visto, i))
-                .map(|i| d.componer_bloque(i).0[0][3] as usize).sum();
+            let n: usize = (0..d.capas[0].bloques.len())
+                .into_par_iter()
+                .filter(|&i| !d.mismo_bloque(&visto, i))
+                .map(|i| d.componer_bloque(i).0[0][3] as usize)
+                .sum();
             std::hint::black_box(n);
             visto = d.clone();
         });
@@ -46,22 +49,41 @@ fn main() {
         x += 30.0;
         t.hasta(d.capa_mut(), None, [x, 1200.0]);
     });
-    medir("componer las 5 capas completas", 5, || { std::hint::black_box(d.componer()); });
+    medir("componer las 5 capas completas", 5, || {
+        std::hint::black_box(d.componer());
+    });
     let base = d.capa().clone();
     for radio in [5.0, 100.0] {
         medir(&format!("desenfoque de radio {radio}, imagen entera"), 5, || {
             Ajuste::Desenfoque { radio }.aplicar(d.capa_mut(), &base, None)
         });
     }
-    medir("brillo y contraste", 5, || Ajuste::BrilloContraste { brillo: 9.0, contraste: 9.0 }.aplicar(d.capa_mut(), &base, None));
-    medir("tono y saturacion", 5, || Ajuste::TonoSaturacion { tono: 9.0, saturacion: 9.0, luz: 0.0 }.aplicar(d.capa_mut(), &base, None));
+    medir("brillo y contraste", 5, || {
+        Ajuste::BrilloContraste { brillo: 9.0, contraste: 9.0 }.aplicar(d.capa_mut(), &base, None)
+    });
+    medir("tono y saturacion", 5, || {
+        Ajuste::TonoSaturacion { tono: 9.0, saturacion: 9.0, luz: 0.0 }.aplicar(d.capa_mut(), &base, None)
+    });
     medir("varita (peor caso, todo)", 3, || {
         let p = d.capa().pixeles();
         std::hint::black_box(Mascara::similar(&p, w, h, 5, 5, 255, true));
     });
     let mut f = Flotante::levantar(&d).unwrap();
-    medir("mover una capa 4K entera", 10, || { f.centro[0] += 3.0; f.dibujar(&mut d); });
-    medir("girar una capa 4K entera", 5, || { f.angulo += 0.1; f.dibujar(&mut d); });
+    medir("mover una capa 4K entera", 10, || {
+        f.centro[0] += 3.0;
+        f.dibujar(&mut d);
+    });
+    medir("girar una capa 4K entera", 5, || {
+        f.angulo += 0.1;
+        f.dibujar(&mut d);
+    });
+    let mut chico = Documento::nuevo(1280, 720, Some([255; 4]));
+    let mut f = Flotante::pegar(&chico, 790, 493, pix[..790 * 493].to_vec(), 100, 100);
+    f.escala = [0.9, 0.9];
+    medir("escalar 790x493: pixeles", 50, || { f.escala[0] -= 0.005; f.dibujar_pixeles(&mut chico); });
+    medir("escalar 790x493: pixeles y seleccion", 50, || { f.escala[0] += 0.005; f.dibujar(&mut chico); });
+    f.escala = [0.2, 0.2];
+    medir("reducir 790x493 a la quinta parte", 50, || { f.escala[0] += 0.001; f.dibujar(&mut chico); });
     let mut hist = Historial::nuevo("a", &d);
     medir("anotar en el historial", 50, || hist.registrar("b", &d));
 }

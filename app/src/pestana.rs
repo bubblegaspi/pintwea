@@ -1,7 +1,9 @@
 //! Una imagen abierta: documento, historial, vista y la accion en curso con el mouse.
 use crate::herramientas::{Accion, Agarre, Herramienta, Opciones, UltimaVarita};
 use crate::vista::{Texturas, Vista};
-use eframe::egui::{self, Color32, CursorIcon, Event, Key, Modifiers, PointerButton, Pos2, Rect, Sense, Shape, Stroke, vec2};
+use eframe::egui::{
+    self, Color32, CursorIcon, Event, Key, Modifiers, PointerButton, Pos2, Rect, Sense, Shape, Stroke, vec2,
+};
 use nucleo::figuras::{self, Degradado, Forma};
 use nucleo::flotante::Flotante;
 use nucleo::trazo::{Punta, Tinta, Trazo};
@@ -119,9 +121,7 @@ impl Pestana {
         self.soltar();
         self.doc.agregar_capa();
         // Centrado en lo que se esta viendo, sin salirse por arriba ni por la izquierda.
-        let lugar = |c: f32, n: usize, total: usize| {
-            ((c - n as f32 / 2.0) as i32).min(total as i32 - n as i32).max(0)
-        };
+        let lugar = |c: f32, n: usize, total: usize| ((c - n as f32 / 2.0) as i32).min(total as i32 - n as i32).max(0);
         let x = lugar(self.vista.centro[0], w, self.doc.w);
         let y = lugar(self.vista.centro[1], h, self.doc.h);
         let f = Flotante::pegar(&self.doc, w, h, pix, x, y);
@@ -183,7 +183,14 @@ impl Pestana {
     fn entrada(&mut self, ui: &egui::Ui, resp: &egui::Response, ent: &Entorno, sal: &mut Salida) {
         let encima = resp.contains_pointer();
         let (eventos, mods, espacio, desliza, zoom, puntero) = ui.input(|i| {
-            (i.events.clone(), i.modifiers, i.key_down(Key::Space), i.smooth_scroll_delta(), i.zoom_delta(), i.pointer.latest_pos())
+            (
+                i.events.clone(),
+                i.modifiers,
+                i.key_down(Key::Space),
+                i.smooth_scroll_delta(),
+                i.zoom_delta(),
+                i.pointer.latest_pos(),
+            )
         });
         if encima {
             if zoom != 1.0 {
@@ -193,6 +200,9 @@ impl Pestana {
             }
         }
         let mut anterior = puntero.map(|p| p - ui.input(|i| i.pointer.delta()));
+        // El mouse puede mandar muchos eventos por cuadro. Un trazo los necesita todos;
+        // lo demas solo depende de la ultima posicion y se redibuja una vez.
+        let mut pendiente = None;
         for e in &eventos {
             match *e {
                 Event::PointerButton { pos, button, pressed: true, modifiers } if encima && self.accion.is_none() => {
@@ -209,14 +219,22 @@ impl Pestana {
                     if let (Some(Accion::Mano), Some(a)) = (&self.accion, anterior) {
                         self.vista.desplazar(pos - a);
                     }
-                    self.arrastrar(self.vista.a_imagen(pos), mods, ent, sal);
+                    if matches!(self.accion, Some(Accion::Trazo { .. } | Accion::Seleccion { .. })) {
+                        self.arrastrar(self.vista.a_imagen(pos), mods, ent, sal);
+                    } else {
+                        pendiente = Some(pos);
+                    }
                     anterior = Some(pos);
                 }
                 Event::PointerButton { pos, pressed: false, .. } if self.accion.is_some() => {
                     self.terminar(self.vista.a_imagen(pos), mods, ent);
+                    pendiente = None;
                 }
                 _ => {}
             }
+        }
+        if let Some(pos) = pendiente {
+            self.arrastrar(self.vista.a_imagen(pos), mods, ent, sal);
         }
         self.cursor = puntero.filter(|_| encima).map(|p| self.vista.a_imagen(p));
         if ent.herramienta == Herramienta::Mover && self.accion.is_none() && !ui.ctx().egui_wants_keyboard_input() {
@@ -321,8 +339,7 @@ impl Pestana {
                     return;
                 };
                 let agarre = self.que_agarra(f, pos);
-                self.accion =
-                    Some(Accion::Mover { agarre, inicio: p, original: Box::new(f.clone()), movido: false });
+                self.accion = Some(Accion::Mover { agarre, inicio: p, original: Box::new(f.clone()), movido: false });
             }
             H::Mano => {}
         }
@@ -404,7 +421,7 @@ impl Pestana {
                 }
                 *movido |= f.centro != original.centro || f.escala != original.escala || f.angulo != original.angulo;
                 if *movido {
-                    f.dibujar(&mut self.doc);
+                    f.dibujar_pixeles(&mut self.doc);
                 }
                 self.flotante = Some(f);
             }
@@ -421,6 +438,9 @@ impl Pestana {
     fn terminar(&mut self, p: [f32; 2], mods: Modifiers, ent: &Entorno) {
         if !matches!(self.accion, Some(Accion::Trazo { .. } | Accion::Mano | Accion::Gotero { .. })) {
             self.arrastrar(p, mods, ent, &mut Salida::default());
+        }
+        if let (Some(Accion::Mover { movido: true, .. }), Some(f)) = (&self.accion, &self.flotante) {
+            f.dibujar(&mut self.doc);
         }
         match self.accion.take() {
             Some(Accion::Trazo { nombre, .. }) => self.registrar(nombre),
@@ -477,7 +497,8 @@ impl Pestana {
 
     fn que_agarra(&self, f: &Flotante, pos: Pos2) -> Agarre {
         let t = self.tiradores(f);
-        let cerca = t.iter().filter(|t| t.1.distance(pos) < 9.0).min_by(|a, b| a.1.distance(pos).total_cmp(&b.1.distance(pos)));
+        let cerca =
+            t.iter().filter(|t| t.1.distance(pos) < 9.0).min_by(|a, b| a.1.distance(pos).total_cmp(&b.1.distance(pos)));
         if let Some(t) = cerca {
             return t.0;
         }
@@ -540,7 +561,9 @@ impl Pestana {
             }
         }
 
-        let Some(pos) = ui.input(|i| i.pointer.latest_pos()).filter(|_| resp.contains_pointer() && ent.activo) else { return };
+        let Some(pos) = ui.input(|i| i.pointer.latest_pos()).filter(|_| resp.contains_pointer() && ent.activo) else {
+            return;
+        };
         let mano = ent.herramienta == Herramienta::Mano || ui.input(|i| i.key_down(Key::Space));
         let icono = if matches!(self.accion, Some(Accion::Mano)) {
             CursorIcon::Grabbing

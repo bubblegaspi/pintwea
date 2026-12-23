@@ -32,11 +32,7 @@ pub fn degradado(capa: &mut Capa, base: &Capa, sel: Option<&Mascara>, g: Degrada
     let l2 = (v[0] * v[0] + v[1] * v[1]).max(1e-6);
     capa.aplicar(base, base.area(), sel, |x, y, p| {
         let q = [x as f32 + 0.5 - g.desde[0], y as f32 + 0.5 - g.desde[1]];
-        let t = if g.radial {
-            ((q[0] * q[0] + q[1] * q[1]) / l2).sqrt()
-        } else {
-            (q[0] * v[0] + q[1] * v[1]) / l2
-        };
+        let t = if g.radial { ((q[0] * q[0] + q[1] * q[1]) / l2).sqrt() } else { (q[0] * v[0] + q[1] * v[1]) / l2 };
         sobre(p, interpolar(g.c0, g.c1, (t.clamp(0.0, 1.0) * 255.0 + 0.5) as u8), Mezcla::Normal)
     });
 }

@@ -1,16 +1,26 @@
 use crate::mezcla::{con_alfa, despremultiplicar, premultiplicar, sobre};
 use crate::{Area, Capa, Documento, Mascara, Mezcla, NADA, Px};
+use rayon::prelude::*;
 use std::sync::Arc;
+
+#[derive(Clone)]
+enum Forma {
+    /// Toda la caja esta seleccionada.
+    Llena,
+    Mapa(Arc<Vec<u8>>),
+}
 
 /// Pixeles levantados del lienzo que se pueden mover, escalar y girar sin perder calidad:
 /// siempre se dibujan desde el original.
 #[derive(Clone)]
 pub struct Flotante {
     base: Capa,
-    pix: Vec<Px>,
+    /// Compartidos: copiar un flotante mientras se arrastra no copia la imagen.
+    pix: Arc<Vec<Px>>,
+    pre: Arc<Vec<[f32; 4]>>,
     pub w: usize,
     pub h: usize,
-    forma: Option<Vec<u8>>,
+    forma: Option<Forma>,
     pub centro: [f32; 2],
     pub escala: [f32; 2],
     /// Radianes.
@@ -47,10 +57,11 @@ impl Flotante {
         let (w, h) = (a.ancho(), a.alto());
         Self {
             base,
-            pix,
+            pre: Arc::new(pix.par_iter().map(|&p| premultiplicar(p)).collect()),
+            pix: Arc::new(pix),
             w,
             h,
-            forma,
+            forma: forma.map(|f| if f.iter().all(|&v| v == 255) { Forma::Llena } else { Forma::Mapa(Arc::new(f)) }),
             centro: [a.x0 as f32 + w as f32 / 2.0, a.y0 as f32 + h as f32 / 2.0],
             escala: [1.0; 2],
             angulo: 0.0,
@@ -93,17 +104,26 @@ impl Flotante {
 
     /// Redibuja la capa activa y la seleccion con la posicion actual.
     pub fn dibujar(&self, doc: &mut Documento) {
+        let area = self.dibujar_pixeles(doc);
+        self.dibujar_seleccion(doc, area);
+    }
+
+    fn area(&self) -> Area {
         let esquinas = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(u, v)| self.punto(u, v));
         let min = |i: usize| esquinas.iter().map(|p| p[i]).fold(f32::MAX, f32::min);
         let max = |i: usize| esquinas.iter().map(|p| p[i]).fold(f32::MIN, f32::max);
-        let area = Area::new(
+        Area::new(
             min(0).floor() as i32 - 1,
             min(1).floor() as i32 - 1,
             max(0).ceil() as i32 + 1,
             max(1).ceil() as i32 + 1,
-        );
+        )
+    }
+
+    /// Color de un pixel del lienzo segun `leer`, que da los valores del original.
+    #[inline]
+    fn muestrear<const N: usize>(&self, x: i32, y: i32, leer: impl Fn(usize) -> [f32; N]) -> [f32; N] {
         let (w, h) = (self.w as i32, self.h as i32);
-        let en = |x: i32, y: i32| (x >= 0 && y >= 0 && x < w && y < h).then(|| (y * w + x) as usize);
         let (s, c) = self.angulo.sin_cos();
         // Del lienzo al original.
         let inversa = |x: f32, y: f32| {
@@ -119,75 +139,86 @@ impl Flotante {
         // Si esta girado, el borde necesita mas muestras que el interior.
         let torcido = s.abs() > 1e-4 && c.abs() > 1e-4;
         let margen = self.escala.map(|e| 1.5 / e.abs());
-        let recto = self.recto();
-        let muestra = |x: i32, y: i32, leer: &dyn Fn(usize) -> [f32; 4]| -> [f32; 4] {
-            let (fw, fh) = (w as f32, h as f32);
-            let n = if torcido {
-                let q = inversa(x as f32 + 0.5, y as f32 + 0.5);
-                if q[0] < -margen[0] || q[1] < -margen[1] || q[0] > fw + margen[0] || q[1] > fh + margen[1] {
-                    return [0.0; 4];
-                }
-                let interior =
-                    q[0] > margen[0] && q[1] > margen[1] && q[0] < fw - margen[0] && q[1] < fh - margen[1];
-                if interior { n } else { n.max(4) }
-            } else {
-                n
-            };
-            let mut t = [0f32; 4];
-            for j in 0..n * n {
-                let sub = |k: i32| (k as f32 + 0.5) / n as f32;
-                let q = inversa(x as f32 + sub(j % n), y as f32 + sub(j / n));
-                if q[0] < 0.0 || q[1] < 0.0 || q[0] >= fw || q[1] >= fh {
-                    continue;
-                }
-                let (fx, fy) = (q[0] - 0.5, q[1] - 0.5);
-                let (ix, iy) = (fx.floor(), fy.floor());
-                let (tx, ty) = (fx - ix, fy - iy);
-                for (dx, dy, k) in [
-                    (0, 0, (1.0 - tx) * (1.0 - ty)),
-                    (1, 0, tx * (1.0 - ty)),
-                    (0, 1, (1.0 - tx) * ty),
-                    (1, 1, tx * ty),
-                ] {
-                    // El borde repite su ultimo pixel: asi no aparece un halo transparente.
-                    let (px, py) = ((ix as i32 + dx).clamp(0, w - 1), (iy as i32 + dy).clamp(0, h - 1));
-                    let p = leer((py * w + px) as usize);
-                    (0..4).for_each(|c| t[c] += p[c] * k);
-                }
+        let (fw, fh) = (w as f32, h as f32);
+        let n = if torcido {
+            let q = inversa(x as f32 + 0.5, y as f32 + 0.5);
+            if q[0] < -margen[0] || q[1] < -margen[1] || q[0] > fw + margen[0] || q[1] > fh + margen[1] {
+                return [0.0; N];
             }
-            t.map(|v| v / (n * n) as f32)
+            let interior = q[0] > margen[0] && q[1] > margen[1] && q[0] < fw - margen[0] && q[1] < fh - margen[1];
+            if interior { n } else { n.max(4) }
+        } else {
+            n
         };
-        let x0 = (self.centro[0] - w as f32 / 2.0).round() as i32;
-        let y0 = (self.centro[1] - h as f32 / 2.0).round() as i32;
+        let mut t = [0f32; N];
+        for j in 0..n * n {
+            let sub = |k: i32| (k as f32 + 0.5) / n as f32;
+            let q = inversa(x as f32 + sub(j % n), y as f32 + sub(j / n));
+            if q[0] < 0.0 || q[1] < 0.0 || q[0] >= fw || q[1] >= fh {
+                continue;
+            }
+            let (fx, fy) = (q[0] - 0.5, q[1] - 0.5);
+            let (ix, iy) = (fx.floor(), fy.floor());
+            let (tx, ty) = (fx - ix, fy - iy);
+            for (dx, dy, k) in
+                [(0, 0, (1.0 - tx) * (1.0 - ty)), (1, 0, tx * (1.0 - ty)), (0, 1, (1.0 - tx) * ty), (1, 1, tx * ty)]
+            {
+                // El borde repite su ultimo pixel: asi no aparece un halo transparente.
+                let (px, py) = ((ix as i32 + dx).clamp(0, w - 1), (iy as i32 + dy).clamp(0, h - 1));
+                let p = leer((py * w + px) as usize);
+                (0..N).for_each(|c| t[c] += p[c] * k);
+            }
+        }
+        t.map(|v| v / (n * n) as f32)
+    }
 
+    /// Solo la imagen, sin tocar la seleccion: es lo que hace falta mientras se arrastra.
+    pub fn dibujar_pixeles(&self, doc: &mut Documento) -> Area {
+        let area = self.area();
+        let recto = self.recto();
+        let (x0, y0) = self.esquina();
         let capa = doc.capa_mut();
         capa.bloques.clone_from(&self.base.bloques);
         capa.aplicar(&self.base, area, None, |x, y, p| {
             let q = if recto {
-                en(x - x0, y - y0).map_or(NADA, |i| self.pix[i])
+                self.indice(x - x0, y - y0).map_or(NADA, |i| self.pix[i])
             } else {
-                despremultiplicar(muestra(x, y, &|i| premultiplicar(self.pix[i])))
+                despremultiplicar(self.muestrear(x, y, |i| self.pre[i]))
             };
             sobre(p, q, Mezcla::Normal)
         });
+        area
+    }
 
-        if let Some(forma) = &self.forma {
-            let mut m = Mascara::nueva(doc.w, doc.h, 0);
-            let z = area.cortar(doc.area());
-            let ancho = doc.w;
-            use rayon::prelude::*;
-            if !z.vacia() {
-                m.d.par_chunks_mut(ancho).enumerate().skip(z.y0 as usize).take(z.alto()).for_each(|(y, fila)| {
-                    for x in z.x0..z.x1 {
-                        fila[x as usize] = if recto {
-                            en(x - x0, y as i32 - y0).map_or(0, |i| forma[i])
-                        } else {
-                            (muestra(x, y as i32, &|i| [forma[i] as f32, 0.0, 0.0, 0.0])[0] + 0.5) as u8
-                        };
-                    }
-                });
-            }
-            doc.seleccion = Some(Arc::new(m));
+    fn dibujar_seleccion(&self, doc: &mut Documento, area: Area) {
+        let Some(forma) = &self.forma else { return };
+        let recto = self.recto();
+        let (x0, y0) = self.esquina();
+        let valor = |i: usize| match forma {
+            Forma::Llena => 255,
+            Forma::Mapa(m) => m[i],
+        };
+        let mut m = Mascara::nueva(doc.w, doc.h, 0);
+        let z = area.cortar(doc.area());
+        if !z.vacia() {
+            m.d.par_chunks_mut(doc.w).enumerate().skip(z.y0 as usize).take(z.alto()).for_each(|(y, fila)| {
+                for x in z.x0..z.x1 {
+                    fila[x as usize] = if recto {
+                        self.indice(x - x0, y as i32 - y0).map_or(0, valor)
+                    } else {
+                        (self.muestrear(x, y as i32, |i| [valor(i) as f32])[0] + 0.5) as u8
+                    };
+                }
+            });
         }
+        doc.seleccion = Some(Arc::new(m));
+    }
+
+    fn indice(&self, x: i32, y: i32) -> Option<usize> {
+        (x >= 0 && y >= 0 && x < self.w as i32 && y < self.h as i32).then(|| y as usize * self.w + x as usize)
+    }
+
+    fn esquina(&self) -> (i32, i32) {
+        ((self.centro[0] - self.w as f32 / 2.0).round() as i32, (self.centro[1] - self.h as f32 / 2.0).round() as i32)
     }
 }

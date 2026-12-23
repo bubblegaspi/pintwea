@@ -349,9 +349,33 @@ fn recorrer_toda_la_interfaz() {
     }
     use Orden::*;
     for o in [
-        Todo, SuavizarSel, Nada, CapaNueva, CapaDuplicar, CapaBajar, CapaSubir, CapaVoltearH, CapaVoltearV, Rellenar,
-        CapaFusionar, GirarDer, GirarIzq, VoltearH, VoltearV, CopiarTodo, Aplanar, CapaBorrar, Invertir, Recortar,
-        ZoomMas, ZoomMenos, ZoomReal, ZoomAjustar, Ajustar(Ajuste::Sepia), Ajustar(Ajuste::Grises), Ajustar(Ajuste::Invertir),
+        Todo,
+        SuavizarSel,
+        Nada,
+        CapaNueva,
+        CapaDuplicar,
+        CapaBajar,
+        CapaSubir,
+        CapaVoltearH,
+        CapaVoltearV,
+        Rellenar,
+        CapaFusionar,
+        GirarDer,
+        GirarIzq,
+        VoltearH,
+        VoltearV,
+        CopiarTodo,
+        Aplanar,
+        CapaBorrar,
+        Invertir,
+        Recortar,
+        ZoomMas,
+        ZoomMenos,
+        ZoomReal,
+        ZoomAjustar,
+        Ajustar(Ajuste::Sepia),
+        Ajustar(Ajuste::Grises),
+        Ajustar(Ajuste::Invertir),
     ] {
         orden(&mut t, o);
         t.state_mut().dialogo = None;
@@ -392,11 +416,15 @@ fn galeria() {
     a.op.diametro = 10.0;
     a.op.dureza = 100.0;
     a.primario.poner([114, 9, 183, 255]);
-    let espiral: Vec<_> = (0..90).map(|i| i as f32 / 9.0).map(|k| (250.0 + 14.0 * k * k.cos(), 230.0 + 14.0 * k * k.sin())).collect();
+    let espiral: Vec<_> =
+        (0..90).map(|i| i as f32 / 9.0).map(|k| (250.0 + 14.0 * k * k.cos(), 230.0 + 14.0 * k * k.sin())).collect();
     arrastrar(&mut t, &espiral);
     captura(&mut t, "pincel");
     t.state_mut().herramienta = H::Lazo;
-    let lazo: Vec<_> = (0..40).map(|i| i as f32 / 40.0 * 6.283).map(|k| (250.0 + (170.0 + 20.0 * (5.0 * k).cos()) * k.cos(), 230.0 + 150.0 * k.sin())).collect();
+    let lazo: Vec<_> = (0..40)
+        .map(|i| i as f32 / 40.0 * 6.283)
+        .map(|k| (250.0 + (170.0 + 20.0 * (5.0 * k).cos()) * k.cos(), 230.0 + 150.0 * k.sin()))
+        .collect();
     arrastrar(&mut t, &lazo);
     captura(&mut t, "lazo");
     t.state_mut().herramienta = H::Varita;
@@ -412,4 +440,33 @@ fn galeria() {
     captura(&mut t, "zoom");
     orden(&mut t, Orden::Redimensionar);
     captura(&mut t, "dialogo");
+}
+
+/// Escalar una imagen pegada con un mouse de 1000 Hz (16 eventos por cuadro) no debe trabarse.
+#[test]
+fn escalar_lo_pegado_es_fluido() {
+    let mut t = abrir(1280, 720);
+    let pix: Vec<[u8; 4]> = (0..790 * 493).map(|i| [(i % 255) as u8, (i / 790 % 255) as u8, 90, 255]).collect();
+    t.state_mut().copiado = Some((790, 493, pix));
+    orden(&mut t, Orden::Pegar);
+    let c = t.state_mut().p().doc.seleccion.as_ref().unwrap().caja().unwrap();
+    let a = pos(&t, c.x1 as f32, c.y1 as f32);
+    t.event(Event::PointerMoved(a));
+    t.step();
+    boton(&mut t, a, PointerButton::Primary, true, Modifiers::NONE);
+    let ini = std::time::Instant::now();
+    for k in 0..30 {
+        for j in 0..16 {
+            let d = -(k as f32 * 16.0 + j as f32) * 0.5;
+            // Directo a la entrada: `event` haria un cuadro por cada uno.
+            t.input_mut().events.push(Event::PointerMoved(a + vec2(d, d * 0.6)));
+        }
+        t.step();
+    }
+    let ms = ini.elapsed().as_secs_f64() * 1000.0 / 30.0;
+    println!("escalar: {ms:.1} ms por cuadro");
+    boton(&mut t, a - vec2(240.0, 144.0), PointerButton::Primary, false, Modifiers::NONE);
+    let c2 = t.state_mut().p().doc.seleccion.as_ref().unwrap().caja().unwrap();
+    assert!(c2.ancho() < c.ancho() && (c2.x0, c2.y0) == (c.x0, c.y0));
+    assert!(ms < 16.0, "{ms:.1} ms por cuadro");
 }

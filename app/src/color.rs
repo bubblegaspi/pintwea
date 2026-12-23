@@ -59,10 +59,30 @@ impl Tono {
 }
 
 pub const PALETA: [[u8; 3]; 24] = [
-    [0, 0, 0], [64, 64, 64], [128, 128, 128], [192, 192, 192], [255, 255, 255], [120, 66, 33],
-    [214, 40, 40], [247, 104, 21], [252, 191, 73], [255, 235, 59], [167, 201, 87], [56, 142, 60],
-    [0, 121, 107], [38, 198, 218], [33, 150, 243], [21, 71, 180], [63, 55, 201], [114, 9, 183],
-    [181, 23, 158], [240, 98, 146], [255, 205, 178], [229, 152, 155], [181, 131, 141], [109, 104, 117],
+    [0, 0, 0],
+    [64, 64, 64],
+    [128, 128, 128],
+    [192, 192, 192],
+    [255, 255, 255],
+    [120, 66, 33],
+    [214, 40, 40],
+    [247, 104, 21],
+    [252, 191, 73],
+    [255, 235, 59],
+    [167, 201, 87],
+    [56, 142, 60],
+    [0, 121, 107],
+    [38, 198, 218],
+    [33, 150, 243],
+    [21, 71, 180],
+    [63, 55, 201],
+    [114, 9, 183],
+    [181, 23, 158],
+    [240, 98, 146],
+    [255, 205, 178],
+    [229, 152, 155],
+    [181, 131, 141],
+    [109, 104, 117],
 ];
 
 fn c32(p: Px) -> Color32 {
@@ -151,11 +171,14 @@ pub fn paleta(ui: &mut egui::Ui) -> Option<(Px, bool)> {
     const COL: usize = 12;
     let lado = ui.available_width() / COL as f32;
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), lado * 2.0), Sense::click());
-    let celda = |i: usize| Rect::from_min_size(r.min + vec2((i % COL) as f32, (i / COL) as f32) * lado, vec2(lado, lado)).shrink(1.0);
+    let celda = |i: usize| {
+        Rect::from_min_size(r.min + vec2((i % COL) as f32, (i / COL) as f32) * lado, vec2(lado, lado)).shrink(1.0)
+    };
     for (i, c) in PALETA.iter().enumerate() {
         ui.painter().rect_filled(celda(i), 2.0, Color32::from_rgb(c[0], c[1], c[2]));
     }
-    let i = (0..PALETA.len()).find(|&i| resp.interact_pointer_pos().is_some_and(|p| celda(i).expand(1.0).contains(p)))?;
+    let i =
+        (0..PALETA.len()).find(|&i| resp.interact_pointer_pos().is_some_and(|p| celda(i).expand(1.0).contains(p)))?;
     let [r, g, b] = PALETA[i];
     (resp.clicked() || resp.secondary_clicked()).then_some(([r, g, b, 255], resp.secondary_clicked()))
 }

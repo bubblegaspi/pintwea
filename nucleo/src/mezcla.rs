@@ -93,11 +93,7 @@ pub fn sobre(fondo: Px, frente: Px, modo: Mezcla) -> Px {
     let mut r = NADA;
     for i in 0..3 {
         let (cs, cb) = (frente[i] as u32, fondo[i] as u32);
-        let cs = if modo == Mezcla::Normal {
-            cs
-        } else {
-            div255((255 - ba) * cs + ba * modo.canal(cb, cs))
-        };
+        let cs = if modo == Mezcla::Normal { cs } else { div255((255 - ba) * cs + ba * modo.canal(cb, cs)) };
         r[i] = ((cs * ws + cb * wb + total / 2) / total) as u8;
     }
     r[3] = div255(total) as u8;

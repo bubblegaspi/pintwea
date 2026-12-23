@@ -27,8 +27,22 @@ use Herramienta::*;
 
 impl Herramienta {
     pub const TODAS: [Herramienta; 16] = [
-        SelRect, Mover, Lazo, SelElipse, Varita, Mano, Pincel, Lapiz, Borrador, Difuminar, Bote, Degradado,
-        Cuentagotas, Linea, Rectangulo, Elipse,
+        SelRect,
+        Mover,
+        Lazo,
+        SelElipse,
+        Varita,
+        Mano,
+        Pincel,
+        Lapiz,
+        Borrador,
+        Difuminar,
+        Bote,
+        Degradado,
+        Cuentagotas,
+        Linea,
+        Rectangulo,
+        Elipse,
     ];
 
     pub fn nombre(self) -> &'static str {

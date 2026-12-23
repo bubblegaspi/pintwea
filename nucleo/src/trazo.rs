@@ -9,7 +9,9 @@ pub enum Tinta {
     Color(Px),
     Borrar,
     /// Pincel que desenfoca lo que hay debajo.
-    Difuminar { sigma: f32 },
+    Difuminar {
+        sigma: f32,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -39,14 +41,7 @@ pub struct Trazo {
 impl Trazo {
     pub fn nuevo(capa: &Capa, tinta: Tinta, punta: Punta) -> Self {
         let n = capa.bloques.len();
-        Self {
-            base: capa.clone(),
-            tinta,
-            punta,
-            cobertura: vec![None; n],
-            borroso: vec![None; n],
-            ultimo: None,
-        }
+        Self { base: capa.clone(), tinta, punta, cobertura: vec![None; n], borroso: vec![None; n], ultimo: None }
     }
 
     /// Extiende el trazo hasta `p` (coordenadas del lienzo, con decimales).
@@ -89,10 +84,16 @@ impl Trazo {
             (a[0].max(b[0]) + fuera).ceil() as i32,
             (a[1].max(b[1]) + fuera).ceil() as i32,
         );
-        self.pintar(capa, sel, caja, |x, y| perfil(distancia(x as f32 + 0.5, y as f32 + 0.5)), |z| {
-            let m = LADO as f32 / 2.0;
-            distancia(z.x0 as f32 + m, z.y0 as f32 + m) <= fuera + m * 1.5
-        });
+        self.pintar(
+            capa,
+            sel,
+            caja,
+            |x, y| perfil(distancia(x as f32 + 0.5, y as f32 + 0.5)),
+            |z| {
+                let m = LADO as f32 / 2.0;
+                distancia(z.x0 as f32 + m, z.y0 as f32 + m) <= fuera + m * 1.5
+            },
+        );
     }
 
     /// Lapiz: linea de un pixel, sin suavizar.

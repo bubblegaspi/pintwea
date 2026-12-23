@@ -1,5 +1,7 @@
 //! Lo que se ve del documento: zoom, desplazamiento y texturas en la tarjeta grafica.
-use eframe::egui::{self, Color32, ColorImage, Mesh, Pos2, Rect, Shape, TextureHandle, TextureOptions, epaint::Vertex, pos2, vec2};
+use eframe::egui::{
+    self, Color32, ColorImage, Mesh, Pos2, Rect, Shape, TextureHandle, TextureOptions, epaint::Vertex, pos2, vec2,
+};
 use nucleo::{Area, Documento, LADO, Mascara};
 use rayon::prelude::*;
 use std::collections::HashMap;
@@ -123,7 +125,8 @@ impl Vista {
         // Cuadros grises detras de lo transparente.
         let k = self.ppp / 16.0;
         let mut m = Mesh::with_texture(fondo.cuadros.id());
-        let uv = Rect::from_min_max(((visible.min - marco.min) * k).to_pos2(), ((visible.max - marco.min) * k).to_pos2());
+        let uv =
+            Rect::from_min_max(((visible.min - marco.min) * k).to_pos2(), ((visible.max - marco.min) * k).to_pos2());
         m.add_rect_with_uv(visible, uv, Color32::WHITE);
         p.add(Shape::mesh(m));
 
@@ -156,13 +159,9 @@ impl Vista {
 
     fn subir(&mut self, ctx: &egui::Context, doc: &Documento, cx: usize, cy: usize, nivel: u32) {
         let bw = doc.w.div_ceil(LADO);
-        let area = Area::new(
-            (cx * TROZO) as i32,
-            (cy * TROZO) as i32,
-            ((cx + 1) * TROZO) as i32,
-            ((cy + 1) * TROZO) as i32,
-        )
-        .cortar(doc.area());
+        let area =
+            Area::new((cx * TROZO) as i32, (cy * TROZO) as i32, ((cx + 1) * TROZO) as i32, ((cy + 1) * TROZO) as i32)
+                .cortar(doc.area());
         let n = 1usize << nivel;
         let op = TextureOptions {
             magnification: egui::TextureFilter::Nearest,

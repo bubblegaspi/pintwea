@@ -174,13 +174,7 @@ impl Capa {
 
     /// Operacion basica de escritura: para cada pixel de `area`, `f(x, y, pixel_de_base)` da el
     /// valor nuevo, que se aplica segun la seleccion. Va en paralelo por bloques.
-    pub fn aplicar(
-        &mut self,
-        base: &Capa,
-        area: Area,
-        sel: Option<&Mascara>,
-        f: impl Fn(i32, i32, Px) -> Px + Sync,
-    ) {
+    pub fn aplicar(&mut self, base: &Capa, area: Area, sel: Option<&Mascara>, f: impl Fn(i32, i32, Px) -> Px + Sync) {
         let area = area.cortar(self.area());
         let nuevos: Vec<_> = self
             .bloques_en(area)
