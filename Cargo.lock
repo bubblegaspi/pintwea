@@ -1856,9 +1856,13 @@ dependencies = [
  "egui_kittest",
  "nucleo",
  "percent-encoding",
+ "raw-window-handle",
  "rayon",
  "rfd",
+ "rustix 1.1.7",
  "ureq",
+ "wayland-backend",
+ "wayland-client",
  "winit",
 ]
 

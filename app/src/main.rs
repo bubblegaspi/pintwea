@@ -8,6 +8,8 @@ mod iconos;
 mod pestana;
 #[cfg(test)]
 mod pruebas;
+#[cfg(target_os = "linux")]
+mod soltar;
 mod traer;
 mod vista;
 
@@ -25,5 +27,13 @@ fn main() -> eframe::Result {
         clipboard_shortcuts: false,
         ..Default::default()
     };
-    eframe::run_native("lienzo", opciones, Box::new(|cc| Ok(Box::new(app::App::nueva(&cc.egui_ctx, rutas)))))
+    eframe::run_native(
+        "lienzo",
+        opciones,
+        Box::new(|cc| {
+            let mut app = app::App::nueva(&cc.egui_ctx, rutas);
+            app.aceptar_soltados(cc);
+            Ok(Box::new(app))
+        }),
+    )
 }

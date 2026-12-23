@@ -810,3 +810,25 @@ fn teclas_del_portapapeles() {
     assert_eq!(t.state_mut().p().doc.capas.len(), 3);
     assert_eq!(px(&t, 150, 100), ROJO);
 }
+
+#[test]
+fn soltar_imagenes_en_la_ventana() {
+    let mut t = abrir(300, 200);
+    let traida =
+        || crate::traer::Traida { nombre: "gato.png".into(), ruta: None, doc: Documento::nuevo(40, 40, Some(ROJO)) };
+    // Con la imagen vacia del principio se abre sin preguntar.
+    t.state_mut().soltadas(vec![traida()]);
+    t.run_steps(3);
+    assert_eq!((t.state().pestanas.len(), t.state_mut().p().doc.w), (2, 40));
+    for (boton, pestanas, capas) in [("Agregar como capa", 2, 2), ("Abrir aparte", 3, 1), ("Cancelar", 3, 1)] {
+        t.state_mut().soltadas(vec![traida()]);
+        t.run_steps(3);
+        if boton == "Cancelar" {
+            captura(&mut t, "soltar");
+        }
+        t.get_by_label(boton).click();
+        t.run_steps(3);
+        assert!(t.state().dialogo.is_none());
+        assert_eq!((t.state().pestanas.len(), t.state_mut().p().doc.capas.len()), (pestanas, capas), "{boton}");
+    }
+}

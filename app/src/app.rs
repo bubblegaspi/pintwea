@@ -34,6 +34,10 @@ enum Mensaje {
     PegarArchivo(Result<Documento, String>),
     /// Lo que habia en el portapapeles.
     Pegar(Result<Vec<Traida>, String>),
+    /// Algo arrastrado desde otro programa paso por encima, o se solto.
+    Encima(bool),
+    Leyendo,
+    Soltado(Result<Vec<Traida>, String>),
     /// Vista previa lista; `None` si se cancelo.
     Ajustado {
         numero: u64,
@@ -47,6 +51,7 @@ pub enum Dialogo {
     Lienzo { w: usize, h: usize, ancla: (i32, i32) },
     Ajuste { ajuste: Ajuste, base: Capa, pendiente: bool },
     Suavizar { radio: f32 },
+    Soltar(Vec<Traida>),
     Cerrar(u64),
     Salir,
     Error(String),
@@ -163,6 +168,10 @@ pub struct App {
     calculos: u64,
     /// Se pulso «Aplicar» antes de que terminara el calculo.
     aceptando: bool,
+    /// Hay algo arrastrado encima de la ventana.
+    encima: bool,
+    #[cfg(target_os = "linux")]
+    escucha: Option<crate::soltar::Escucha>,
     aviso: Option<(String, Instant)>,
     tx: Sender<Mensaje>,
     rx: Receiver<Mensaje>,
@@ -194,6 +203,9 @@ impl App {
             calculo: None,
             calculos: 0,
             aceptando: false,
+            encima: false,
+            #[cfg(target_os = "linux")]
+            escucha: None,
             aviso: None,
             tx,
             rx,
@@ -330,9 +342,24 @@ impl App {
                 }
                 continue;
             }
+            match m {
+                Mensaje::Encima(e) => {
+                    self.encima = e;
+                    continue;
+                }
+                Mensaje::Leyendo => {
+                    self.esperando += 1;
+                    continue;
+                }
+                _ => {}
+            }
             self.esperando -= 1;
             match m {
-                Mensaje::Ajustado { .. } => unreachable!(),
+                Mensaje::Ajustado { .. } | Mensaje::Encima(_) | Mensaje::Leyendo => unreachable!(),
+                Mensaje::Soltado(Ok(v)) => self.soltadas(v),
+                Mensaje::Soltado(Err(e)) => {
+                    self.dialogo = Some(Dialogo::Error(format!("No se pudo abrir lo que soltaste:\n{e}")));
+                }
                 Mensaje::Abierta(ruta, Ok(doc)) => {
                     let nombre = nombre_de(&ruta);
                     self.agregar(nombre, Some(ruta), doc);
@@ -479,6 +506,51 @@ impl App {
         for t in v {
             let pix = t.doc.componer().pixeles();
             self.p().pegar(t.doc.w, t.doc.h, pix);
+        }
+    }
+
+    /// Escucha lo que se arrastra desde otros programas. En X11 lo hace winit: ver `ui`.
+    pub fn aceptar_soltados(&mut self, cc: &eframe::CreationContext<'_>) {
+        #[cfg(target_os = "linux")]
+        {
+            use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
+            let Ok(RawDisplayHandle::Wayland(h)) = cc.display_handle().map(|h| h.as_raw()) else { return };
+            let (tx, ctx) = (self.tx.clone(), cc.egui_ctx.clone());
+            let avisar = move |a| {
+                use crate::soltar::Aviso;
+                _ = tx.send(match a {
+                    Aviso::Encima(e) => Mensaje::Encima(e),
+                    Aviso::Leyendo => Mensaje::Leyendo,
+                    Aviso::Soltado(r) => Mensaje::Soltado(r),
+                });
+                ctx.request_repaint();
+            };
+            // SAFETY: es la conexion de esta ventana y `on_exit` cierra la escucha antes que ella.
+            self.escucha = unsafe { crate::soltar::escuchar(h.display.as_ptr(), avisar) };
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = cc;
+    }
+
+    /// Como en Paint.NET, se pregunta que hacer; salvo que solo este la imagen vacia del principio.
+    pub fn soltadas(&mut self, v: Vec<Traida>) {
+        let vacia = self.pestanas.len() == 1 && self.p().ruta.is_none() && self.p().hist.pasos().len() == 1;
+        if let Some(Dialogo::Ajuste { .. }) = self.dialogo {
+            return self.avisar("Termina primero el ajuste que tienes abierto");
+        }
+        if vacia {
+            self.abrir_traidas(v);
+        } else {
+            self.dialogo = Some(Dialogo::Soltar(v));
+        }
+    }
+
+    fn abrir_traidas(&mut self, v: Vec<Traida>) {
+        for t in v {
+            match self.pestanas.iter().position(|p| t.ruta.is_some() && p.ruta == t.ruta) {
+                Some(i) => self.actual = i,
+                None => self.agregar(t.nombre, t.ruta, t.doc),
+            }
         }
     }
 
@@ -1387,6 +1459,28 @@ impl App {
                 *pendiente |= antes != *ajuste;
                 fin.inner
             }
+            Dialogo::Soltar(v) => {
+                let varias = v.len() > 1;
+                ui.heading(if varias { "Soltaste varias imágenes" } else { "Soltaste una imagen" });
+                for t in v.iter().take(8) {
+                    ui.add(egui::Label::new(format!("{} · {} × {} px", t.nombre, t.doc.w, t.doc.h)).truncate());
+                }
+                let mut fin = Fin::Seguir;
+                ui.horizontal(|ui| {
+                    let capa = egui::Button::new(RichText::new("Agregar como capa").color(Color32::WHITE)).fill(ACENTO);
+                    if ui.add(capa).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                        fin = Fin::Aceptar;
+                    }
+                    if ui.button("Abrir aparte").clicked() {
+                        self.abrir_traidas(std::mem::take(v));
+                        fin = Fin::Cancelar;
+                    }
+                    if ui.button("Cancelar").clicked() {
+                        fin = Fin::Cancelar;
+                    }
+                });
+                fin
+            }
             Dialogo::Cerrar(id) => {
                 let id = *id;
                 let nombre = self.pestanas.iter().find(|p| p.id == id).map(|p| p.nombre.clone()).unwrap_or_default();
@@ -1483,6 +1577,7 @@ impl App {
                 self.aceptando = false;
                 self.p().registrar(ajuste.nombre());
             }
+            Dialogo::Soltar(v) => self.pegar_traidas(v),
             Dialogo::Cerrar(id) => self.cerrar(id),
             Dialogo::Salir => {
                 self.salir = true;
@@ -1496,6 +1591,11 @@ impl App {
 impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &egui::Context, entrada: &mut egui::RawInput) {
         self.teclas_portapapeles(&mut entrada.events, ctx.text_edit_focused());
+    }
+
+    fn on_exit(&mut self) {
+        #[cfg(target_os = "linux")]
+        drop(self.escucha.take());
     }
 
     fn output_hook(&mut self, _: &egui::Context, salida: &mut egui::FullOutput) {
@@ -1524,6 +1624,11 @@ impl eframe::App for App {
             self.dialogo = Some(Dialogo::Salir);
         }
         self.teclado(&ctx);
+        let soltados: Vec<_> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_owned()).collect());
+        if !soltados.is_empty() {
+            let v = soltados.into_iter().map(traer::Origen::Archivo).collect();
+            self.en_hilo(&ctx, || Mensaje::Soltado(traer::leer_todas(v)));
+        }
 
         let libre = self.dialogo.is_none();
         let marco = egui::Frame::new().fill(ui.visuals().panel_fill).inner_margin(egui::Margin::symmetric(8, 5));
@@ -1574,6 +1679,14 @@ impl eframe::App for App {
             }
             if let Some(a) = s.aviso {
                 self.avisar(a);
+            }
+            if self.encima || ui.input(|i| !i.raw.hovered_files.is_empty()) {
+                let r = ui.max_rect();
+                ui.painter().rect_filled(r, 0.0, Color32::from_black_alpha(150));
+                let borde = Stroke::new(3.0, ACENTO);
+                ui.painter().rect_stroke(r.shrink(10.0), 6.0, borde, egui::StrokeKind::Inside);
+                let (texto, fuente) = ("Suelta la imagen aquí", egui::FontId::proportional(24.0));
+                ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, texto, fuente, Color32::WHITE);
             }
         });
         self.dialogos(&ctx);

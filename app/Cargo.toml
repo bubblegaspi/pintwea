@@ -16,5 +16,11 @@ percent-encoding = "2.3"
 ureq = "3"
 arboard = { version = "3.7", features = ["wayland-data-control"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+raw-window-handle = "0.6"
+rustix = { version = "1", features = ["event", "pipe"] }
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-client = "0.31"
+
 [dev-dependencies]
 egui_kittest = { version = "0.38", features = ["wgpu", "eframe"] }
