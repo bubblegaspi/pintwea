@@ -734,6 +734,13 @@ impl App {
                         op(ui, &format!("{}…", a.nombre()), Orden::Ajustar(a));
                     }
                 });
+                ui.menu_button("Ruido", |ui| {
+                    ui.set_min_width(180.0);
+                    for a in ajustes::RUIDOS {
+                        op(ui, &format!("{}…", a.nombre()), Orden::Ajustar(a));
+                    }
+                });
+                ui.separator();
                 op(ui, "Enfocar…", Orden::Ajustar(Ajuste::Enfocar { radio: 3.0, cantidad: 80.0 }));
                 op(ui, "Pixelar…", Orden::Ajustar(Ajuste::Pixelar { lado: 10 }));
             });

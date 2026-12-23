@@ -161,6 +161,7 @@ pub enum Glifo {
     Nombre,
     Ajuste,
     Efecto,
+    Ruido { menos: bool },
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -212,6 +213,8 @@ pub fn de_paso(nombre: &str) -> Option<Glifo> {
         "Brillo y contraste" | "Tono y saturación" | "Blanco y negro" | "Sepia" | "Invertir colores" => Ajuste,
         "Fragmentos" | "Mediana" => De(Herramienta::Difuminar),
         n if n.starts_with("Desenfoque") => De(Herramienta::Difuminar),
+        "Agregar ruido" => Ruido { menos: false },
+        "Reducir ruido" => Ruido { menos: true },
         "Enfocar" | "Pixelar" => Efecto,
         _ => return None,
     })
@@ -348,6 +351,16 @@ pub fn glifo(p: &Painter, r: Rect, g: Glifo, c: Color32) {
             for (y, x) in [(5.0, 13.0), (10.0, 6.5), (15.0, 11.5)] {
                 linea(&[(2.5, y), (17.5, y)]);
                 p.circle_filled(q(x, y), 2.4 * k, c);
+            }
+        }
+        Glifo::Ruido { menos } => {
+            linea(&MARCO);
+            for i in 0..24 {
+                // Puntos dispersos; al reducir, solo queda la mitad izquierda.
+                let (x, y) = (4.8 + (i % 6) as f32 * 2.1, 5.8 + (i / 6) as f32 * 2.8);
+                if (i * 7 + i / 6 * 3) % 5 < 3 && !(menos && x > 10.0) {
+                    p.rect_filled(Rect::from_min_size(q(x, y), vec2(1.7, 1.7) * k), 0.0, c);
+                }
             }
         }
         Glifo::Efecto => {

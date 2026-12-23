@@ -734,3 +734,31 @@ fn dialogos_de_los_desenfoques() {
         assert_eq!(foto(&mut t), original);
     }
 }
+
+#[test]
+fn dialogos_de_ruido() {
+    let mut t = abrir(300, 200);
+    let foto = |t: &mut Harness<App>| t.state_mut().p().doc.componer().pixeles();
+    let [agregar, reducir] = crate::ajustes::RUIDOS;
+    orden(&mut t, Orden::Ajustar(agregar));
+    let a = foto(&mut t);
+    assert!(a.iter().filter(|p| **p != BLANCO).count() > 20000);
+    t.get_by_label("Otro patrón").click();
+    t.run_steps(3);
+    esperar_calculo(&mut t);
+    let b = foto(&mut t);
+    assert_ne!(a, b);
+    captura(&mut t, "ruido");
+    t.get_by_label("Aplicar").click();
+    t.run_steps(3);
+    assert_eq!(foto(&mut t), b, "se aplica lo que se veia");
+    orden(&mut t, Orden::Ajustar(reducir));
+    t.get_by_label("Aplicar").click();
+    t.run_steps(3);
+    let desvio = |v: &[[u8; 4]]| v.iter().map(|p| (255 - p[1] as u64).pow(2)).sum::<u64>();
+    assert!(desvio(&foto(&mut t)) < desvio(&b));
+    let nombres: Vec<_> = t.state_mut().p().hist.pasos().iter().map(|p| p.nombre.clone()).collect();
+    assert_eq!(nombres[1..], ["Agregar ruido", "Reducir ruido"]);
+    assert!(nombres.iter().all(|n| crate::iconos::de_paso(n).is_some()));
+    captura(&mut t, "ruido-historial");
+}

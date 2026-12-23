@@ -15,6 +15,11 @@ pub const DESENFOQUES: [Ajuste; 8] = [
     Ajuste::Fragmentos { cantidad: 4.0, distancia: 8.0, giro: 0.0 },
 ];
 
+pub const RUIDOS: [Ajuste; 2] = [
+    Ajuste::Ruido { intensidad: 25.0, saturacion: 40.0, cobertura: 100.0, semilla: 1 },
+    Ajuste::ReducirRuido { radio: 6.0, fuerza: 50.0 },
+];
+
 const OTROS: [Ajuste; 4] = [
     Ajuste::Enfocar { radio: 3.0, cantidad: 80.0 },
     Ajuste::Pixelar { lado: 10 },
@@ -25,7 +30,7 @@ const OTROS: [Ajuste; 4] = [
 /// Valores con los que se abre el ajuste del mismo tipo que `a`.
 fn inicial(a: &Ajuste) -> Option<Ajuste> {
     let igual = |b: &Ajuste| std::mem::discriminant(a) == std::mem::discriminant(b);
-    DESENFOQUES.into_iter().chain(OTROS).find(igual)
+    DESENFOQUES.into_iter().chain(RUIDOS).chain(OTROS).find(igual)
 }
 
 pub fn controles(ui: &mut Ui, a: &mut Ajuste) {
@@ -60,6 +65,18 @@ pub fn controles(ui: &mut Ui, a: &mut Ajuste) {
         Ajuste::Mediana { radio, percentil } => {
             fila(ui, "Radio", radio, 1.0..=100.0);
             fila(ui, "Percentil", percentil, 0.0..=100.0);
+        }
+        Ajuste::Ruido { intensidad, saturacion, cobertura, semilla } => {
+            fila(ui, "Intensidad", intensidad, 0.0..=100.0);
+            fila(ui, "Color del ruido", saturacion, 0.0..=100.0);
+            fila(ui, "Cobertura", cobertura, 0.0..=100.0);
+            if ui.button("Otro patrón").on_hover_text("Mismo ruido con otra distribución").clicked() {
+                *semilla = semilla.wrapping_add(1);
+            }
+        }
+        Ajuste::ReducirRuido { radio, fuerza } => {
+            fila(ui, "Radio", radio, 1.0..=100.0);
+            fila(ui, "Fuerza", fuerza, 0.0..=100.0);
         }
         Ajuste::Enfocar { radio, cantidad } => {
             fila(ui, "Radio", radio, 1.0..=50.0);
