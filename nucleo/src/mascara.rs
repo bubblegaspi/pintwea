@@ -78,7 +78,7 @@ impl Mascara {
                 }
                 acum.resize(w, 0.0);
                 cruces.sort_by(f32::total_cmp);
-                for par in cruces.chunks_exact(2) {
+                for par in cruces.as_chunks::<2>().0 {
                     let (x0, x1) = (par[0].clamp(0.0, w as f32), par[1].clamp(0.0, w as f32));
                     for x in x0 as usize..(x1.ceil() as usize).min(w) {
                         acum[x] += (x1.min(x as f32 + 1.0) - x0.max(x as f32)).max(0.0);

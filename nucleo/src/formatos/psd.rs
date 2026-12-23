@@ -197,7 +197,7 @@ impl Archivo {
             match clave {
                 b"luni" => {
                     let n = d.num(4)?;
-                    let v: Vec<u16> = d.b.chunks_exact(2).take(n).map(|p| u16::from_be_bytes([p[0], p[1]])).collect();
+                    let v: Vec<u16> = d.b.as_chunks().0.iter().take(n).map(|p| u16::from_be_bytes(*p)).collect();
                     r.nombre = String::from_utf16_lossy(&v).trim_end_matches('\0').into();
                 }
                 b"lsct" | b"lsdk" => r.grupo = d.num(4)?,
