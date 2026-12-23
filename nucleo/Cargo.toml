@@ -9,3 +9,6 @@ rayon = "1.12"
 png = "0.18"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 roxmltree = "0.21"
+cosmic-text = "0.19"
+swash = "0.2"
+unicode-segmentation = "1"

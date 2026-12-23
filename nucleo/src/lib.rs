@@ -13,6 +13,7 @@ pub mod historial;
 pub mod iman;
 pub mod mascara;
 pub mod mezcla;
+pub mod texto;
 pub mod trazo;
 
 pub use capa::{Area, Bloque, Capa, LADO};
