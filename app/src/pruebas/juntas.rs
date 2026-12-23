@@ -118,3 +118,27 @@ fn iconos_de_los_menus_en_cada_tema() {
         }
     }
 }
+
+/// Escape con un menu abierto solo cierra el menu.
+#[test]
+fn escape_cierra_el_menu_y_nada_mas() {
+    let menu = |t: &mut Harness<App>| {
+        t.get_by_role_and_label(eframe::egui::Role::Button, "Archivo").click();
+        t.run_steps(4);
+        assert!(eframe::egui::Popup::is_any_open(&t.ctx));
+        t.key_press(Key::Escape);
+        t.run_steps(4);
+        assert!(!eframe::egui::Popup::is_any_open(&t.ctx));
+    };
+    let mut t = abrir(300, 200);
+    escribir_texto(&mut t);
+    menu(&mut t);
+    assert!(t.state_mut().p().texto.is_some());
+    tecla(&mut t, Modifiers::NONE, Key::Escape);
+    assert!(t.state_mut().p().texto.is_none());
+    orden(&mut t, Orden::Todo);
+    menu(&mut t);
+    assert!(t.state_mut().p().doc.seleccion.is_some());
+    tecla(&mut t, Modifiers::NONE, Key::Escape);
+    assert!(t.state_mut().p().doc.seleccion.is_none());
+}

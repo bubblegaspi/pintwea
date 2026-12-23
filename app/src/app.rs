@@ -845,6 +845,10 @@ impl App {
         if self.dialogo.is_some() || self.capa_arrastrada.is_some() || ctx.text_edit_focused() {
             return;
         }
+        // Con un menu abierto, Escape es para cerrarlo: ni termina el texto ni deselecciona.
+        if egui::Popup::is_any_open(ctx) && ctx.input(|i| i.key_pressed(Key::Escape)) {
+            return;
+        }
         let escribiendo = self.p().texto.is_some();
         if escribiendo {
             self.teclas_texto(ctx);

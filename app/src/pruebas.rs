@@ -352,6 +352,7 @@ fn recorrer_toda_la_interfaz() {
         t.get_by_role_and_label(eframe::egui::Role::Button, m).click();
         t.run_steps(4);
         captura(&mut t, &format!("menu-{m}"));
+        assert!(eframe::egui::Popup::is_any_open(&t.ctx), "{m} no se abre");
         t.key_press(Key::Escape);
         t.run_steps(4);
     }
