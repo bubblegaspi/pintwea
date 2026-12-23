@@ -1473,5 +1473,7 @@ fn estilo(ctx: &egui::Context) {
         v.widgets.inactive.bg_fill = Color32::from_rgb(62, 65, 74);
         v.widgets.hovered.weak_bg_fill = Color32::from_rgb(68, 72, 82);
         v.slider_trailing_fill = true;
+        v.popup_shadow = egui::Shadow::NONE;
+        v.window_shadow = egui::Shadow::NONE;
     });
 }
