@@ -691,3 +691,46 @@ fn forma_giro_y_calidad_de_la_lente() {
     assert!((-8..=8).filter(|&y| rayado(0, y)).count() < 8);
     assert!(distintos(&rayas(), lente(0, 0.0, 1), lente(0, 0.0, 10)) > 1000);
 }
+
+#[test]
+fn se_explica_por_que_no_se_abre() {
+    let error = |b: &[u8]| archivo::abrir_datos(b).err().unwrap();
+    let casos: [(&[u8], &str); 14] = [
+        (b"\0\0\0\x20ftypisom\0\0\x02\0", "Es un video"),
+        (b"\0\0\0\x20ftypavif\0\0\0\0", "Es una imagen AVIF"),
+        (b"\0\0\0\x20ftypmif1\0\0\0\0mif1heic", "Es una imagen HEIC"),
+        (b"\x1A\x45\xDF\xA3\x01\0\0", "Es un video"),
+        (b"RIFF\x10\0\0\0WAVEfmt ", "Es un archivo de audio"),
+        (b"RIFF\x10\0\0\0AVI LIST", "Es un video"),
+        (b"%PDF-1.7", "Es un documento PDF"),
+        (b"8BPS\0\x01", "Es una imagen PSD"),
+        (b"PK\x03\x04\0\0\0\0mimetypeapplication/x-krita", "Es una imagen KRA"),
+        (b"<?xml version='1.0'?><svg width='4'/>", "Es una imagen SVG"),
+        (b"<!DOCTYPE html><html><svg/></html>", "Es una página web"),
+        ("lista de la compra: ñ".as_bytes(), "Es un archivo de texto"),
+        (b"", "El archivo está vacío"),
+        (b"\x81\x92\0\x01\xFE", "No se reconoce"),
+    ];
+    for (b, esperado) in casos {
+        assert!(error(b).starts_with(esperado), "{esperado}: {}", error(b));
+    }
+    // Cortada a la mitad, y un archivo de capas roto.
+    let dir = std::env::temp_dir().join(format!("lienzo-rotos-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for n in ["a.png", "a.jpg", "a.ora", "a.webp", "a.bmp", "a.gif"] {
+        let r = dir.join(n);
+        archivo::guardar(&Documento::nuevo(90, 90, Some(ROJO)), &r).unwrap();
+        let b = std::fs::read(&r).unwrap();
+        assert!(archivo::abrir_datos(&b).is_ok(), "{n}");
+        // El decodificador de JPG completa lo que falta.
+        if n != "a.jpg" {
+            assert_eq!(error(&b[..b.len() * 2 / 3]), "El archivo está dañado o incompleto.", "{n}");
+        }
+    }
+    let abrir = |r: &std::path::Path| archivo::abrir(r).err().unwrap();
+    assert!(abrir(&dir).starts_with("Es una carpeta"));
+    assert!(abrir(&dir.join("nada.png")).starts_with("No existe"));
+    let e = archivo::guardar(&Documento::nuevo(2, 2, None), &dir.join("no/hay/a.png")).unwrap_err();
+    assert!(e.starts_with("No existe"), "{e}");
+    std::fs::remove_dir_all(dir).unwrap();
+}

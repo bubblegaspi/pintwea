@@ -1,4 +1,5 @@
 use crate::documento::MAX_LADO;
+use crate::fallos::{danada, de_disco, de_imagen, no_es_imagen};
 use crate::{Capa, Documento, Mezcla, Px};
 use image::codecs::jpeg::{JpegEncoder, PixelDensity};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbaImage};
@@ -9,6 +10,9 @@ use std::path::Path;
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 type Res<T> = Result<T, String>;
+
+const FORMATOS: [ImageFormat; 5] =
+    [ImageFormat::Png, ImageFormat::Jpeg, ImageFormat::WebP, ImageFormat::Bmp, ImageFormat::Gif];
 
 fn txt(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -24,16 +28,24 @@ pub fn guarda_capas(ruta: &Path) -> bool {
 }
 
 pub fn abrir(ruta: &Path) -> Res<Documento> {
-    let f = BufReader::new(File::open(ruta).map_err(txt)?);
-    if guarda_capas(ruta) {
-        return leer_ora(f);
-    }
-    leer_imagen(f)
+    leer(BufReader::new(File::open(ruta).map_err(de_disco)?))
 }
 
-/// Lee una imagen que ya esta en memoria (portapapeles, descargas). El formato se detecta solo.
+/// Lee una imagen que ya esta en memoria (portapapeles, descargas).
 pub fn abrir_datos(datos: &[u8]) -> Res<Documento> {
-    if datos.starts_with(b"PK") { leer_ora(Cursor::new(datos)) } else { leer_imagen(Cursor::new(datos)) }
+    leer(Cursor::new(datos))
+}
+
+/// El formato se detecta por el contenido, no por el nombre.
+fn leer(mut f: impl BufRead + Seek) -> Res<Documento> {
+    let mut inicio = vec![];
+    f.by_ref().take(1024).read_to_end(&mut inicio).map_err(de_disco)?;
+    f.rewind().map_err(de_disco)?;
+    if inicio.starts_with(b"PK") && inicio.windows(16).any(|v| v == b"image/openraster") {
+        return leer_ora(f);
+    }
+    let formato = image::guess_format(&inicio).ok().filter(|f| FORMATOS.contains(f));
+    leer_imagen(f, formato.ok_or_else(|| no_es_imagen(&inicio))?)
 }
 
 /// Ancho y alto de un archivo de imagen, leyendo solo la cabecera.
@@ -69,18 +81,17 @@ fn ppp_valida(v: f32) -> Option<f32> {
     (1.0..=10000.0).contains(&v).then_some(v)
 }
 
-fn leer_imagen(mut f: impl BufRead + Seek) -> Res<Documento> {
+fn leer_imagen(mut f: impl BufRead + Seek, formato: ImageFormat) -> Res<Documento> {
     let ppp = resolucion(&mut f);
-    f.rewind().map_err(txt)?;
-    let lector = ImageReader::new(f).with_guessed_format().map_err(txt)?;
-    let mut dec = lector.into_decoder().map_err(txt)?;
+    f.rewind().map_err(de_disco)?;
+    let mut dec = ImageReader::with_format(f, formato).into_decoder().map_err(de_imagen)?;
     let (w, h) = dec.dimensions();
     if w as usize > MAX_LADO || h as usize > MAX_LADO {
-        return Err(format!("La imagen mide {w}×{h}; el máximo es {MAX_LADO} por lado"));
+        return Err(format!("La imagen mide {w} × {h} píxeles y el máximo es {MAX_LADO} por lado."));
     }
     // Las fotos de movil vienen giradas y lo indican aparte.
     let giro = dec.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
-    let mut img = DynamicImage::from_decoder(dec).map_err(txt)?;
+    let mut img = DynamicImage::from_decoder(dec).map_err(de_imagen)?;
     img.apply_orientation(giro);
     let (w, h, pix) = a_pixeles(img);
     let mut d = Documento::de_capas(w, h, vec![Capa::desde_pixeles("Fondo", w, h, &pix)]);
@@ -111,7 +122,8 @@ pub fn guardar(doc: &Documento, ruta: &Path) -> Res<()> {
         }
         "png" => escribir_png(doc, &mut datos)?,
         e => {
-            let f = ImageFormat::from_extension(e).ok_or(format!("No sé guardar en formato «{e}»"))?;
+            let f = ImageFormat::from_extension(e)
+                .ok_or(format!("No se puede guardar como «.{e}». Usa PNG, JPG, WebP, BMP, GIF u ORA."))?;
             a_imagen(&doc.componer()).write_to(&mut datos, f).map_err(txt)?;
         }
     }
@@ -129,7 +141,7 @@ pub fn guardar(doc: &Documento, ruta: &Path) -> Res<()> {
     if r.is_err() {
         _ = std::fs::remove_file(&tmp);
     }
-    r.map_err(txt)
+    r.map_err(de_disco)
 }
 
 fn a_pixeles(img: DynamicImage) -> (usize, usize, Vec<Px>) {
@@ -213,15 +225,15 @@ fn escribir_ora(doc: &Documento, salida: impl Write + Seek) -> Res<()> {
 }
 
 fn leer_ora(f: impl Read + Seek) -> Res<Documento> {
-    let mut z = ZipArchive::new(f).map_err(txt)?;
+    let mut z = ZipArchive::new(f).map_err(danada)?;
     let mut s = String::new();
-    z.by_name("stack.xml").map_err(txt)?.read_to_string(&mut s).map_err(txt)?;
-    let x = roxmltree::Document::parse(&s).map_err(txt)?;
+    z.by_name("stack.xml").map_err(danada)?.read_to_string(&mut s).map_err(danada)?;
+    let x = roxmltree::Document::parse(&s).map_err(danada)?;
     let raiz = x.root_element();
     let lado = |a: &str| raiz.attribute(a).and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
     let (w, h) = (lado("w"), lado("h"));
     if w == 0 || h == 0 || w > MAX_LADO || h > MAX_LADO {
-        return Err(format!("Tamaño de imagen no válido: {w}×{h}"));
+        return Err(format!("El tamaño que indica no es válido: {w} × {h} píxeles."));
     }
     let mut capas = vec![];
     let mut activa = None;
@@ -230,9 +242,9 @@ fn leer_ora(f: impl Read + Seek) -> Res<Documento> {
         let atr = |a: &str| n.attribute(a);
         let entero = |a: &str| atr(a).and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
         let mut datos = vec![];
-        let src = atr("src").ok_or("Una capa no indica su imagen")?;
-        z.by_name(src).map_err(txt)?.read_to_end(&mut datos).map_err(txt)?;
-        let img = image::load_from_memory_with_format(&datos, ImageFormat::Png).map_err(txt)?;
+        let src = atr("src").ok_or("El archivo está dañado: una capa no indica su imagen.")?;
+        z.by_name(src).map_err(danada)?.read_to_end(&mut datos).map_err(danada)?;
+        let img = image::load_from_memory_with_format(&datos, ImageFormat::Png).map_err(danada)?;
         let (cw, ch, pix) = a_pixeles(img);
         let mut c = Capa::desde_pixeles(atr("name").unwrap_or("Capa"), cw, ch, &pix);
         let (dx, dy) = (entero("x"), entero("y"));
@@ -249,7 +261,7 @@ fn leer_ora(f: impl Read + Seek) -> Res<Documento> {
         capas.push(c);
     }
     if capas.is_empty() {
-        return Err("El archivo no tiene capas".into());
+        return Err("El archivo no tiene ninguna capa.".into());
     }
     capas.reverse();
     let n = capas.len();

@@ -1321,3 +1321,42 @@ fn imagen_nueva_portapapeles_que_llega_tarde() {
     llega(&mut t, [40, 40]);
     assert_eq!(nueva(&t).m.px, [50, 600]);
 }
+
+#[test]
+fn los_errores_se_entienden() {
+    use crate::traer::Fallo;
+    let mut t = abrir(300, 200);
+    let dir = std::env::temp_dir().join(format!("lienzo-fallos-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let video = dir.join("vacaciones.mp4");
+    std::fs::write(&video, b"\0\0\0\x20ftypisom\0\0\x02\0isomiso2").unwrap();
+    let ctx = t.ctx.clone();
+    t.state_mut().abrir(&ctx, video);
+    for _ in 0..200 {
+        if t.state().dialogo.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        t.step();
+    }
+    t.run_steps(2);
+    t.get_by_label("No se pudo abrir «vacaciones.mp4»");
+    t.get_by_label_contains("Es un video, no una imagen");
+    captura(&mut t, "error");
+    // Otro fallo igual se suma al que ya se ve.
+    let otro = Fallo { que: "notas.txt".into(), motivo: "Es un archivo de texto, no una imagen.".into() };
+    t.state_mut().fallar("abrir", vec![otro.clone()]);
+    t.run_steps(2);
+    t.get_by_label("No se pudieron abrir 2 archivos");
+    captura(&mut t, "errores");
+    t.get_by_label("Entendido").click();
+    t.run_steps(2);
+    assert!(t.state().dialogo.is_none());
+    // Con otro dialogo abierto no lo pisa.
+    orden(&mut t, Orden::TamanoLienzo);
+    t.state_mut().fallar("abrir", vec![otro]);
+    t.run_steps(2);
+    assert!(matches!(t.state().dialogo, Some(Dialogo::Lienzo { .. })));
+    t.get_by_label_contains("No se pudo abrir «notas.txt»: Es un archivo de texto");
+    std::fs::remove_dir_all(dir).unwrap();
+}

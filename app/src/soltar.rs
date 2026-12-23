@@ -1,6 +1,6 @@
 //! Arrastrar y soltar en Wayland. La libreria de ventanas (winit) no lo soporta ahi, asi que se
 //! escucha al compositor con una cola de eventos propia sobre la misma conexion.
-use crate::traer::{self, Origen, Traida};
+use crate::traer::{self, Fallo, Lote, Origen};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use std::ffi::c_void;
 use std::io::Read;
@@ -19,7 +19,7 @@ pub enum Aviso {
     /// Hay algo que podemos abrir encima de la ventana (`true`) o ya no.
     Encima(bool),
     Leyendo,
-    Soltado(Result<Vec<Traida>, String>),
+    Soltado(Lote),
 }
 
 /// Mantiene vivo el hilo. Al soltarlo, el hilo termina antes de que se cierre la conexion.
@@ -148,24 +148,29 @@ fn recibir(con: &Connection, oferta: &WlDataOffer, tipo: &str) -> Option<Vec<u8>
     }
 }
 
-fn leer_oferta(con: &Connection, oferta: &WlDataOffer) -> Result<Vec<Traida>, String> {
+fn leer_oferta(con: &Connection, oferta: &WlDataOffer) -> Lote {
     let tipos = utiles(&oferta.data::<Tipos>().unwrap().lock().unwrap());
     let mut enlaces = vec![];
-    let mut error = None;
+    // Si nada sirve se cuenta lo primero que fallo, que es lo mas cercano a lo que se arrastro.
+    let mut fallos: Vec<Fallo> = vec![];
     let mut probar = |v: Vec<Origen>| {
-        if v.is_empty() {
+        let l = traer::leer_todas(v);
+        if l.imagenes.is_empty() {
+            if fallos.is_empty() {
+                fallos = l.fallos;
+            }
             return None;
         }
-        traer::leer_todas(v).map_err(|e| error = Some(e)).ok()
+        Some(l)
     };
     for t in &tipos {
         let Some(d) = recibir(con, oferta, t) else { continue };
         let (web, local): (Vec<_>, Vec<_>) = interpretar(t, d).into_iter().partition(|o| matches!(o, Origen::Web(_)));
-        if let Some(mut v) = probar(local) {
-            if let ([una], Some(n)) = (&mut v[..], tipos.iter().find_map(|t| t.split_once(";name="))) {
+        if let Some(mut l) = probar(local) {
+            if let ([una], Some(n)) = (&mut l.imagenes[..], tipos.iter().find_map(|t| t.split_once(";name="))) {
                 una.nombre = n.1.trim_matches('"').into();
             }
-            return Ok(v);
+            return l;
         }
         // Descargar es el ultimo recurso. El de `text/html` es el de la imagen: va primero.
         if t == "text/html" {
@@ -176,11 +181,15 @@ fn leer_oferta(con: &Connection, oferta: &WlDataOffer) -> Result<Vec<Traida>, St
     }
     enlaces.dedup();
     for o in enlaces {
-        if let Some(v) = probar(vec![o]) {
-            return Ok(v);
+        if let Some(l) = probar(vec![o]) {
+            return l;
         }
     }
-    Err(error.unwrap_or("Lo que soltaste no contiene ninguna imagen".into()))
+    if fallos.is_empty() {
+        Lote::fallo("", "Lo que soltaste no contiene ninguna imagen.")
+    } else {
+        Lote { imagenes: vec![], fallos }
+    }
 }
 
 impl Dispatch<WlDataDevice, ()> for Estado {

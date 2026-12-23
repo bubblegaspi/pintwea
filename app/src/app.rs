@@ -5,7 +5,7 @@ use crate::herramientas::{Herramienta, Opciones};
 use crate::iconos;
 use crate::nueva::Nueva;
 use crate::pestana::{Entorno, Pestana};
-use crate::traer::{self, Traida};
+use crate::traer::{self, Fallo, Lote, Origen, Traida};
 use crate::vista::Texturas;
 use eframe::egui::{
     self, Align, Color32, ColorImage, Key, KeyboardShortcut as Atajo, Layout, Modifiers, Panel, Rect, RichText, Sense,
@@ -32,13 +32,12 @@ enum Mensaje {
         r: Result<(), String>,
     },
     SinGuardar,
-    PegarArchivo(Result<Documento, String>),
-    /// Lo que habia en el portapapeles.
-    Pegar(Result<Vec<Traida>, String>),
+    /// Lo que habia en el portapapeles, o un archivo elegido para pegarlo.
+    Pegar(Lote),
     /// Algo arrastrado desde otro programa paso por encima, o se solto.
     Encima(bool),
     Leyendo,
-    Soltado(Result<Vec<Traida>, String>),
+    Soltado(Lote),
     /// Vista previa lista; `None` si se cancelo.
     Ajustado {
         numero: u64,
@@ -48,14 +47,33 @@ enum Mensaje {
 
 pub enum Dialogo {
     Nuevo(Box<Nueva>),
-    Redimensionar { w: usize, h: usize, proporcion: bool, suave: bool },
-    Lienzo { w: usize, h: usize, ancla: (i32, i32) },
-    Ajuste { ajuste: Ajuste, base: Capa, pendiente: bool },
-    Suavizar { radio: f32 },
+    Redimensionar {
+        w: usize,
+        h: usize,
+        proporcion: bool,
+        suave: bool,
+    },
+    Lienzo {
+        w: usize,
+        h: usize,
+        ancla: (i32, i32),
+    },
+    Ajuste {
+        ajuste: Ajuste,
+        base: Capa,
+        pendiente: bool,
+    },
+    Suavizar {
+        radio: f32,
+    },
     Soltar(Vec<Traida>),
     Cerrar(u64),
     Salir,
-    Error(String),
+    /// No se pudo «accion» (abrir, pegar, guardar) una o varias cosas.
+    Error {
+        accion: &'static str,
+        fallos: Vec<Fallo>,
+    },
     Atajos,
 }
 
@@ -275,7 +293,7 @@ impl App {
                 .add_filter("Imágenes", &EXTENSIONES)
                 .add_filter("Todos los archivos", &["*"]);
             match d.pick_file() {
-                Some(r) if pegar => Mensaje::PegarArchivo(archivo::abrir(&r)),
+                Some(r) if pegar => Mensaje::Pegar(traer::leer_todas(vec![Origen::Archivo(r)])),
                 Some(r) => {
                     let d = archivo::abrir(&r);
                     Mensaje::Abierta(r, d)
@@ -321,10 +339,7 @@ impl App {
                 ruta.set_extension(if con_capas { "ora" } else { "png" });
                 if ruta.exists() {
                     // El dialogo solo pregunto por el nombre sin extension.
-                    let r = Err(format!(
-                        "Ya existe {}. Escribe el nombre con su extensión para reemplazarlo.",
-                        ruta.display()
-                    ));
+                    let r = Err("Ya existe. Escribe el nombre con su extensión para reemplazarlo.".into());
                     return Mensaje::Guardada { id, paso, ruta, r };
                 }
             }
@@ -357,28 +372,26 @@ impl App {
             self.esperando -= 1;
             match m {
                 Mensaje::Ajustado { .. } | Mensaje::Encima(_) | Mensaje::Leyendo => unreachable!(),
-                Mensaje::Soltado(Ok(v)) => self.soltadas(v),
-                Mensaje::Soltado(Err(e)) => {
-                    self.dialogo = Some(Dialogo::Error(format!("No se pudo abrir lo que soltaste:\n{e}")));
+                Mensaje::Soltado(l) => {
+                    if !l.imagenes.is_empty() {
+                        self.soltadas(l.imagenes);
+                    }
+                    self.fallar("abrir", l.fallos);
                 }
                 Mensaje::Abierta(ruta, Ok(doc)) => {
                     let nombre = nombre_de(&ruta);
                     self.agregar(nombre, Some(ruta), doc);
                 }
-                Mensaje::Abierta(ruta, Err(e)) => {
-                    self.dialogo = Some(Dialogo::Error(format!("No se pudo abrir {}:\n{e}", ruta.display())));
+                Mensaje::Abierta(ruta, Err(motivo)) => {
+                    self.fallar("abrir", vec![Fallo { que: nombre_de(&ruta), motivo }]);
                 }
-                Mensaje::PegarArchivo(Ok(d)) => {
-                    let pix = d.componer().pixeles();
-                    self.herramienta = Herramienta::Mover;
-                    self.p().pegar(d.w, d.h, pix);
+                Mensaje::Pegar(l) if l.imagenes.is_empty() && l.fallos.is_empty() => self.pegar_interno(),
+                Mensaje::Pegar(l) => {
+                    if !l.imagenes.is_empty() {
+                        self.pegar_traidas(l.imagenes);
+                    }
+                    self.fallar("pegar", l.fallos);
                 }
-                Mensaje::Pegar(Ok(v)) if v.is_empty() => self.pegar_interno(),
-                Mensaje::Pegar(Ok(v)) => self.pegar_traidas(v),
-                Mensaje::Pegar(Err(e)) => {
-                    self.dialogo = Some(Dialogo::Error(format!("No se pudo pegar:\n{e}")));
-                }
-                Mensaje::PegarArchivo(Err(e)) => self.dialogo = Some(Dialogo::Error(e)),
                 Mensaje::Guardada { id, paso, ruta, r: Ok(()) } => {
                     self.avisar(format!("Guardado en {}", ruta.display()));
                     if let Some(p) = self.pestanas.iter_mut().find(|p| p.id == id) {
@@ -390,11 +403,24 @@ impl App {
                         self.cerrar(id);
                     }
                 }
-                Mensaje::Guardada { r: Err(e), .. } => {
+                Mensaje::Guardada { r: Err(motivo), ruta, .. } => {
                     self.cerrar_al_guardar = None;
-                    self.dialogo = Some(Dialogo::Error(format!("No se pudo guardar:\n{e}")));
+                    self.fallar("guardar", vec![Fallo { que: nombre_de(&ruta), motivo }]);
                 }
                 Mensaje::SinGuardar => self.cerrar_al_guardar = None,
+            }
+        }
+    }
+
+    /// Muestra lo que salio mal. Si ya hay otro dialogo no lo pisa: avisa abajo.
+    pub fn fallar(&mut self, accion: &'static str, mut nuevos: Vec<Fallo>) {
+        match &mut self.dialogo {
+            _ if nuevos.is_empty() => {}
+            None => self.dialogo = Some(Dialogo::Error { accion, fallos: nuevos }),
+            Some(Dialogo::Error { accion: a, fallos }) if *a == accion => fallos.append(&mut nuevos),
+            Some(_) => {
+                let f = &nuevos[0];
+                self.avisar(format!("{}: {}", titulo_fallo(accion, &nuevos), f.motivo.replace('\n', " ")));
             }
         }
     }
@@ -1510,14 +1536,20 @@ impl App {
                 }
                 botones(ui, "Salir sin guardar")
             }
-            Dialogo::Error(e) => {
-                ui.heading("Algo salió mal");
-                ui.label(e.as_str());
-                if ui.button("Entendido").clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
-                    Fin::Cancelar
+            Dialogo::Error { accion, fallos } => {
+                ui.heading(titulo_fallo(accion, fallos));
+                if let [f] = &fallos[..] {
+                    ui.label(&f.motivo);
                 } else {
-                    Fin::Seguir
+                    egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                        for f in fallos.iter() {
+                            ui.label(RichText::new(corto(&f.que)).strong());
+                            ui.label(RichText::new(&f.motivo).weak());
+                        }
+                    });
                 }
+                let b = egui::Button::new(RichText::new("Entendido").color(Color32::WHITE)).fill(ACENTO);
+                if ui.add(b).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) { Fin::Cancelar } else { Fin::Seguir }
             }
             Dialogo::Atajos => {
                 ui.heading("Atajos de teclado");
@@ -1584,7 +1616,7 @@ impl App {
                 self.salir = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
-            Dialogo::Error(_) | Dialogo::Atajos => {}
+            Dialogo::Error { .. } | Dialogo::Atajos => {}
         }
     }
 }
@@ -1627,7 +1659,7 @@ impl eframe::App for App {
         self.teclado(&ctx);
         let soltados: Vec<_> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_owned()).collect());
         if !soltados.is_empty() {
-            let v = soltados.into_iter().map(traer::Origen::Archivo).collect();
+            let v = soltados.into_iter().map(Origen::Archivo).collect();
             self.en_hilo(&ctx, || Mensaje::Soltado(traer::leer_todas(v)));
         }
 
@@ -1751,6 +1783,24 @@ fn voltear_capa(d: &mut Documento, horizontal: bool) -> bool {
     solo.voltear(horizontal);
     *d.capa_mut() = solo.capas.remove(0);
     true
+}
+
+fn titulo_fallo(accion: &str, fallos: &[Fallo]) -> String {
+    match fallos {
+        [f] if f.que.is_empty() => format!("No se pudo {accion}"),
+        [f] => format!("No se pudo {accion} «{}»", corto(&f.que)),
+        v => format!("No se pudieron {accion} {} archivos", v.len()),
+    }
+}
+
+/// Recorta por el medio los nombres larguisimos, para que se siga viendo la extension.
+fn corto(s: &str) -> String {
+    let c: Vec<char> = s.chars().collect();
+    if c.len() <= 44 {
+        return s.into();
+    }
+    let junta = |v: &[char]| v.iter().collect::<String>();
+    format!("{}…{}", junta(&c[..28]), junta(&c[c.len() - 14..]))
 }
 
 fn nombre_de(r: &Path) -> String {
