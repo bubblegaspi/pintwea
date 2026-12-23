@@ -11,6 +11,7 @@ mod pestana;
 mod pruebas;
 #[cfg(target_os = "linux")]
 mod soltar;
+mod texto;
 mod traer;
 mod vista;
 
