@@ -3,6 +3,7 @@ use crate::ajustes;
 use crate::color::{self, Tono};
 use crate::herramientas::{Herramienta, Opciones};
 use crate::iconos;
+use crate::jpg::Jpg;
 use crate::nueva::Nueva;
 use crate::pestana::{Entorno, Pestana, miniatura};
 use crate::traer::{self, Fallo, Lote, Origen, Traida};
@@ -20,8 +21,6 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 pub(crate) const ACENTO: Color32 = Color32::from_rgb(0, 103, 192);
-const EXTENSIONES: [&str; 7] = ["png", "jpg", "jpeg", "ora", "webp", "bmp", "gif"];
-
 /// Resultados que llegan de los hilos de archivos, para no congelar la ventana.
 enum Mensaje {
     Abierta(PathBuf, Result<Documento, String>),
@@ -29,8 +28,11 @@ enum Mensaje {
         id: u64,
         paso: u64,
         ruta: PathBuf,
+        calidad: Option<u8>,
         r: Result<(), String>,
     },
+    /// Falta elegir la calidad.
+    Jpg(Box<Jpg>),
     SinGuardar,
     /// Lo que habia en el portapapeles, o un archivo elegido para pegarlo.
     Pegar(Lote),
@@ -72,6 +74,7 @@ pub enum Dialogo {
         v: Vec<Traida>,
         fondo_opaco: bool,
     },
+    Jpg(Box<Jpg>),
     Cerrar(u64),
     Salir,
     /// No se pudo «accion» (abrir, pegar, guardar) una o varias cosas.
@@ -187,6 +190,8 @@ pub struct App {
     miniaturas: Vec<(Capa, TextureHandle)>,
     pub dialogo: Option<Dialogo>,
     renombrando: Option<(usize, String)>,
+    /// La ultima calidad de JPG elegida.
+    calidad: u8,
     /// La ultima pestana que se desplazo hasta quedar a la vista.
     pestana_vista: u64,
     capa_arrastrada: Option<usize>,
@@ -225,6 +230,7 @@ impl App {
             miniaturas: vec![],
             dialogo: None,
             renombrando: None,
+            calidad: archivo::CALIDAD,
             pestana_vista: 0,
             capa_arrastrada: None,
             calculo: None,
@@ -298,7 +304,7 @@ impl App {
         self.en_hilo(ctx, move || {
             let d = rfd::FileDialog::new()
                 .set_title("Abrir imagen")
-                .add_filter("Imágenes", &EXTENSIONES)
+                .add_filter("Imágenes", &archivo::EXTENSIONES)
                 .add_filter("Todos los archivos", &["*"]);
             match d.pick_file() {
                 Some(r) if pegar => Mensaje::Pegar(traer::leer_todas(vec![Origen::Archivo(r)])),
@@ -314,10 +320,13 @@ impl App {
     pub fn guardar(&mut self, ctx: &egui::Context, como: bool) {
         let p = self.p();
         p.cancelar();
-        let (id, paso, doc) = (p.id, p.hist.id(), p.doc.clone());
+        let (id, paso, doc, calidad) = (p.id, p.hist.id(), p.doc.clone(), p.calidad);
+        let ultima = self.calidad;
+        let p = self.p();
         let con_capas = doc.capas.len() > 1;
         // Con capas nuevas en un PNG se pregunta, para no aplanar sin avisar.
-        let directa = p.ruta.clone().filter(|r| !como && (!con_capas || archivo::guarda_capas(r)));
+        let directa =
+            p.ruta.clone().filter(|r| !como && archivo::se_guarda(r) && (!con_capas || archivo::guarda_capas(r)));
         let base = Path::new(&p.nombre).file_stem().unwrap_or_default().to_string_lossy().into_owned();
         let carpeta = p.ruta.as_ref().and_then(|r| r.parent()).map(Path::to_owned);
         if directa.is_none() && con_capas && !como {
@@ -327,12 +336,17 @@ impl App {
             let ruta = directa.or_else(|| {
                 let ext = if con_capas { "ora" } else { "png" };
                 let mut d = rfd::FileDialog::new().set_title("Guardar imagen").set_file_name(format!("{base}.{ext}"));
-                let filtros: [(&str, &[&str]); 5] = [
+                let filtros: [(&str, &[&str]); 10] = [
                     ("PNG", &["png"]),
                     ("OpenRaster, con capas", &["ora"]),
                     ("JPG", &["jpg", "jpeg"]),
                     ("WebP sin pérdida", &["webp"]),
                     ("BMP", &["bmp"]),
+                    ("GIF", &["gif"]),
+                    ("TIFF", &["tif", "tiff"]),
+                    ("TGA", &["tga"]),
+                    ("QOI", &["qoi"]),
+                    ("Icono ICO, hasta 256 × 256", &["ico"]),
                 ];
                 for (n, e) in filtros {
                     d = d.add_filter(n, e);
@@ -348,11 +362,15 @@ impl App {
                 if ruta.exists() {
                     // El dialogo solo pregunto por el nombre sin extension.
                     let r = Err("Ya existe. Escribe el nombre con su extensión para reemplazarlo.".into());
-                    return Mensaje::Guardada { id, paso, ruta, r };
+                    return Mensaje::Guardada { id, paso, ruta, calidad, r };
                 }
             }
-            let r = archivo::guardar(&doc, &ruta);
-            Mensaje::Guardada { id, paso, ruta, r }
+            // La primera vez que se guarda un JPG se pregunta la calidad.
+            if archivo::es_jpg(&ruta) && (como || calidad.is_none()) {
+                return Mensaje::Jpg(Box::new(Jpg::nuevo(id, paso, doc, ruta, calidad.unwrap_or(ultima))));
+            }
+            let r = archivo::guardar_con(&doc, &ruta, calidad.unwrap_or(ultima));
+            Mensaje::Guardada { id, paso, ruta, calidad, r }
         });
     }
 
@@ -400,12 +418,18 @@ impl App {
                     }
                     self.fallar("pegar", l.fallos);
                 }
-                Mensaje::Guardada { id, paso, ruta, r: Ok(()) } => {
+                Mensaje::Jpg(j) if self.dialogo.is_none() => self.dialogo = Some(Dialogo::Jpg(j)),
+                Mensaje::Jpg(_) => {
+                    self.cerrar_al_guardar = None;
+                    self.avisar("No se guardó: cierra primero la ventana que tienes abierta");
+                }
+                Mensaje::Guardada { id, paso, ruta, calidad, r: Ok(()) } => {
                     self.avisar(format!("Guardado en {}", ruta.display()));
                     if let Some(p) = self.pestanas.iter_mut().find(|p| p.id == id) {
                         p.hist.marcar_guardado(paso);
                         p.nombre = nombre_de(&ruta);
                         p.ruta = Some(ruta);
+                        p.calidad = calidad;
                     }
                     if self.cerrar_al_guardar.take_if(|c| *c == id).is_some() {
                         self.cerrar(id);
@@ -1394,6 +1418,7 @@ impl App {
         let mut contenido = |ui: &mut Ui| {
             ui.set_width(match d {
                 Dialogo::Atajos => 430.0,
+                Dialogo::Jpg(_) => crate::jpg::CAJA.x,
                 Dialogo::Error { .. } | Dialogo::Agrandar { .. } => 370.0,
                 _ => 320.0,
             });
@@ -1412,6 +1437,9 @@ impl App {
         }
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             fin = Fin::Cancelar;
+        }
+        if matches!((&d, &fin), (Dialogo::Jpg(_), Fin::Cancelar)) {
+            self.cerrar_al_guardar = None;
         }
         self.calcular_ajuste(ctx, &mut d);
         if let Dialogo::Ajuste { pendiente, .. } = &d {
@@ -1568,6 +1596,10 @@ impl App {
                 });
                 fin
             }
+            Dialogo::Jpg(j) => {
+                j.mostrar(ui);
+                botones(ui, "Guardar")
+            }
             Dialogo::Cerrar(id) => {
                 let id = *id;
                 let nombre = self.pestanas.iter().find(|p| p.id == id).map(|p| p.nombre.clone()).unwrap_or_default();
@@ -1678,6 +1710,14 @@ impl App {
                 let [w, h] = medida_con(&p.doc, &v);
                 p.agrandar(w, h, relleno);
                 self.pegar_traidas(v);
+            }
+            Dialogo::Jpg(j) => {
+                self.calidad = j.calidad;
+                self.en_hilo(ctx, move || {
+                    let Jpg { id, paso, doc, ruta, calidad, .. } = *j;
+                    let r = archivo::guardar_con(&doc, &ruta, calidad);
+                    Mensaje::Guardada { id, paso, ruta, calidad: Some(calidad), r }
+                });
             }
             Dialogo::Cerrar(id) => self.cerrar(id),
             Dialogo::Salir => {

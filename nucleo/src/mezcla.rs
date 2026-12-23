@@ -11,10 +11,16 @@ pub enum Mezcla {
     Aclarar,
     Sumar,
     Diferencia,
+    Negacion,
+    Quemar,
+    Sobreexponer,
+    Reflejo,
+    Brillo,
+    Xor,
 }
 
 impl Mezcla {
-    pub const TODAS: [Mezcla; 8] = [
+    pub const TODAS: [Mezcla; 14] = [
         Mezcla::Normal,
         Mezcla::Multiplicar,
         Mezcla::Trama,
@@ -23,6 +29,12 @@ impl Mezcla {
         Mezcla::Aclarar,
         Mezcla::Sumar,
         Mezcla::Diferencia,
+        Mezcla::Negacion,
+        Mezcla::Quemar,
+        Mezcla::Sobreexponer,
+        Mezcla::Reflejo,
+        Mezcla::Brillo,
+        Mezcla::Xor,
     ];
 
     pub fn nombre(self) -> &'static str {
@@ -35,10 +47,16 @@ impl Mezcla {
             Mezcla::Aclarar => "Aclarar",
             Mezcla::Sumar => "Sumar",
             Mezcla::Diferencia => "Diferencia",
+            Mezcla::Negacion => "Negación",
+            Mezcla::Quemar => "Quemar color",
+            Mezcla::Sobreexponer => "Sobreexponer color",
+            Mezcla::Reflejo => "Reflejo",
+            Mezcla::Brillo => "Brillo",
+            Mezcla::Xor => "Xor",
         }
     }
 
-    /// Nombre en el formato OpenRaster.
+    /// Nombre en el formato OpenRaster. Los que no tiene llevan prefijo propio.
     pub fn ora(self) -> &'static str {
         match self {
             Mezcla::Normal => "svg:src-over",
@@ -49,6 +67,12 @@ impl Mezcla {
             Mezcla::Aclarar => "svg:lighten",
             Mezcla::Sumar => "svg:plus",
             Mezcla::Diferencia => "svg:difference",
+            Mezcla::Negacion => "pdn:negation",
+            Mezcla::Quemar => "svg:color-burn",
+            Mezcla::Sobreexponer => "svg:color-dodge",
+            Mezcla::Reflejo => "pdn:reflect",
+            Mezcla::Brillo => "pdn:glow",
+            Mezcla::Xor => "pdn:xor",
         }
     }
 
@@ -68,6 +92,16 @@ impl Mezcla {
             Mezcla::Aclarar => b.max(s),
             Mezcla::Sumar => (b + s).min(255),
             Mezcla::Diferencia => b.abs_diff(s),
+            Mezcla::Negacion => 255 - 255u32.abs_diff(b + s),
+            Mezcla::Quemar if s == 0 => 0,
+            Mezcla::Quemar => 255 - ((255 - b) * 255 / s).min(255),
+            Mezcla::Sobreexponer if s == 255 => 255,
+            Mezcla::Sobreexponer => (b * 255 / (255 - s)).min(255),
+            Mezcla::Reflejo if s == 255 => 255,
+            Mezcla::Reflejo => (b * b / (255 - s)).min(255),
+            Mezcla::Brillo if b == 255 => 255,
+            Mezcla::Brillo => (s * s / (255 - b)).min(255),
+            Mezcla::Xor => b ^ s,
         }
     }
 }

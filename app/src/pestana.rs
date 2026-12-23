@@ -20,6 +20,8 @@ pub struct Pestana {
     pub hist: Historial,
     pub nombre: String,
     pub ruta: Option<PathBuf>,
+    /// Calidad con la que se guardo como JPG.
+    pub calidad: Option<u8>,
     pub vista: Vista,
     pub accion: Option<Accion>,
     pub flotante: Option<Flotante>,
@@ -69,6 +71,7 @@ impl Pestana {
             pasos_rueda: 0.0,
             caja: None,
             miniatura: None,
+            calidad: None,
         }
     }
 

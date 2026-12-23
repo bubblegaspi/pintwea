@@ -4,8 +4,14 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif", "tiff", "ico", "tga", "qoi", "pnm"] }
 rayon = "1.12"
 png = "0.18"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 roxmltree = "0.21"
+flate2 = "1.1"
+# AVIF: decodificador de AV1 en Rust. Sin "asm" para no necesitar nasm al compilar.
+rav1d = { version = "1.1", default-features = false, features = ["bitdepth_8", "bitdepth_16"] }
+avif-parse = "2.1"
+jxl-oxide = "0.12"
+resvg = "0.51"

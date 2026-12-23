@@ -5,6 +5,7 @@ mod app;
 mod color;
 mod herramientas;
 mod iconos;
+mod jpg;
 mod nueva;
 mod pestana;
 #[cfg(test)]

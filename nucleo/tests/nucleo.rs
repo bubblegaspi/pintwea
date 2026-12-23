@@ -697,15 +697,15 @@ fn se_explica_por_que_no_se_abre() {
     let error = |b: &[u8]| archivo::abrir_datos(b).err().unwrap();
     let casos: [(&[u8], &str); 14] = [
         (b"\0\0\0\x20ftypisom\0\0\x02\0", "Es un video"),
-        (b"\0\0\0\x20ftypavif\0\0\0\0", "Es una imagen AVIF"),
-        (b"\0\0\0\x20ftypmif1\0\0\0\0mif1heic", "Es una imagen HEIC"),
+        (b"\0\0\0\x0CjP  \r\n", "Es una imagen JPEG 2000"),
+        (b"\0\0\0\x20ftypcrx \0\0\0\0", "Es una imagen RAW"),
         (b"\x1A\x45\xDF\xA3\x01\0\0", "Es un video"),
         (b"RIFF\x10\0\0\0WAVEfmt ", "Es un archivo de audio"),
         (b"RIFF\x10\0\0\0AVI LIST", "Es un video"),
         (b"%PDF-1.7", "Es un documento PDF"),
-        (b"8BPS\0\x01", "Es una imagen PSD"),
-        (b"PK\x03\x04\0\0\0\0mimetypeapplication/x-krita", "Es una imagen KRA"),
-        (b"<?xml version='1.0'?><svg width='4'/>", "Es una imagen SVG"),
+        (b"gimp xcf v011", "Es una imagen XCF"),
+        (b"8BPS\0\x01", "El archivo está dañado"),
+        (b"<svg><g></svg>", "El dibujo SVG está dañado"),
         (b"<!DOCTYPE html><html><svg/></html>", "Es una página web"),
         ("lista de la compra: ñ".as_bytes(), "Es un archivo de texto"),
         (b"", "El archivo está vacío"),
@@ -717,13 +717,13 @@ fn se_explica_por_que_no_se_abre() {
     // Cortada a la mitad, y un archivo de capas roto.
     let dir = std::env::temp_dir().join(format!("lienzo-rotos-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    for n in ["a.png", "a.jpg", "a.ora", "a.webp", "a.bmp", "a.gif"] {
+    for n in ["a.png", "a.jpg", "a.ora", "a.webp", "a.bmp", "a.gif", "a.tiff", "a.tga", "a.qoi", "a.ico"] {
         let r = dir.join(n);
         archivo::guardar(&Documento::nuevo(90, 90, Some(ROJO)), &r).unwrap();
         let b = std::fs::read(&r).unwrap();
-        assert!(archivo::abrir_datos(&b).is_ok(), "{n}");
+        assert_eq!(archivo::abrir(&r).unwrap().color_en(40, 40)[3], 255, "{n}");
         // El decodificador de JPG completa lo que falta.
-        if n != "a.jpg" {
+        if !matches!(n, "a.jpg" | "a.tga") {
             assert_eq!(error(&b[..b.len() * 2 / 3]), "El archivo está dañado o incompleto.", "{n}");
         }
     }

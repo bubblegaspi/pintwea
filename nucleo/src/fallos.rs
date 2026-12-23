@@ -2,7 +2,7 @@
 use image::ImageError;
 use std::io::{self, ErrorKind};
 
-pub const FORMATOS: &str = "PNG, JPG, WebP, BMP, GIF y ORA";
+pub const FORMATOS: &str = "PNG, JPG, WebP, GIF, BMP, TIFF, AVIF, SVG, PSD, PDN y ORA, entre otros";
 
 enum Clase {
     /// Es una imagen, pero de un formato que no se sabe leer.
@@ -26,7 +26,8 @@ fn reconocer(b: &[u8]) -> Option<Clase> {
             _ => Otra("un video"),
         });
     }
-    let inicios: [(&[u8], Clase); 28] = [
+    let inicios: [(&[u8], Clase); 29] = [
+        (b"PDN3", Imagen("PDN (Paint.NET)")),
         (b"\x1A\x45\xDF\xA3", Otra("un video")),
         (b"\x30\x26\xB2\x75", Otra("un video")),
         (b"FLV\x01", Otra("un video")),
@@ -89,6 +90,14 @@ fn reconocer(b: &[u8]) -> Option<Clase> {
     } else {
         Otra("un archivo de texto")
     })
+}
+
+/// Nombre del formato si es una imagen conocida, o vacio.
+pub(crate) fn tipo(inicio: &[u8]) -> &'static str {
+    match reconocer(inicio) {
+        Some(Clase::Imagen(f)) => f,
+        _ => "",
+    }
 }
 
 /// Por que no se puede abrir un archivo que empieza con `inicio`.

@@ -1,5 +1,5 @@
-use crate::documento::MAX_LADO;
-use crate::fallos::{danada, de_disco, de_imagen, no_es_imagen};
+use crate::fallos::{danada, de_disco, de_imagen, no_es_imagen, tipo};
+use crate::formatos::{self, Res, medir};
 use crate::{Capa, Documento, Mezcla, Px};
 use image::codecs::jpeg::{JpegEncoder, PixelDensity};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbaImage};
@@ -9,10 +9,24 @@ use std::io::{BufRead, BufReader, Cursor, Read, Seek, Write};
 use std::path::Path;
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
-type Res<T> = Result<T, String>;
+/// Los que se detectan por el contenido y lee la libreria `image`.
+const FORMATOS: [ImageFormat; 9] = [
+    ImageFormat::Png,
+    ImageFormat::Jpeg,
+    ImageFormat::WebP,
+    ImageFormat::Bmp,
+    ImageFormat::Gif,
+    ImageFormat::Tiff,
+    ImageFormat::Ico,
+    ImageFormat::Qoi,
+    ImageFormat::Pnm,
+];
 
-const FORMATOS: [ImageFormat; 5] =
-    [ImageFormat::Png, ImageFormat::Jpeg, ImageFormat::WebP, ImageFormat::Bmp, ImageFormat::Gif];
+/// Extensiones que se ofrecen al abrir.
+pub const EXTENSIONES: [&str; 26] = [
+    "png", "jpg", "jpeg", "ora", "webp", "bmp", "gif", "pdn", "psd", "kra", "avif", "heic", "heif", "jxl", "svg",
+    "svgz", "tif", "tiff", "ico", "tga", "qoi", "ppm", "pgm", "pbm", "pam", "jfif",
+];
 
 fn txt(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -28,24 +42,40 @@ pub fn guarda_capas(ruta: &Path) -> bool {
 }
 
 pub fn abrir(ruta: &Path) -> Res<Documento> {
-    leer(BufReader::new(File::open(ruta).map_err(de_disco)?))
+    leer(BufReader::new(File::open(ruta).map_err(de_disco)?), &extension(ruta))
 }
 
 /// Lee una imagen que ya esta en memoria (portapapeles, descargas).
 pub fn abrir_datos(datos: &[u8]) -> Res<Documento> {
-    leer(Cursor::new(datos))
+    leer(Cursor::new(datos), "")
 }
 
-/// El formato se detecta por el contenido, no por el nombre.
-fn leer(mut f: impl BufRead + Seek) -> Res<Documento> {
+/// El formato se detecta por el contenido. La extension solo decide en TGA, que no tiene marca.
+fn leer(mut f: impl BufRead + Seek, ext: &str) -> Res<Documento> {
     let mut inicio = vec![];
     f.by_ref().take(1024).read_to_end(&mut inicio).map_err(de_disco)?;
     f.rewind().map_err(de_disco)?;
     if inicio.starts_with(b"PK") && inicio.windows(16).any(|v| v == b"image/openraster") {
         return leer_ora(f);
     }
-    let formato = image::guess_format(&inicio).ok().filter(|f| FORMATOS.contains(f));
-    leer_imagen(f, formato.ok_or_else(|| no_es_imagen(&inicio))?)
+    let lector = match tipo(&inicio) {
+        "KRA (Krita)" => return formatos::kra(f),
+        "AVIF" => formatos::avif,
+        "HEIC" => formatos::heic,
+        "JPEG XL" => formatos::jxl,
+        "PDN (Paint.NET)" => formatos::pdn,
+        "PSD (Photoshop)" => formatos::psd,
+        "SVG (vectorial)" => formatos::svg,
+        _ if ext == "svgz" => formatos::svg,
+        _ => {
+            let f0 = image::guess_format(&inicio).ok().filter(|f| FORMATOS.contains(f));
+            let tga = || (ext == "tga" && !inicio.is_empty()).then_some(ImageFormat::Tga);
+            return leer_imagen(f, f0.or_else(tga).ok_or_else(|| no_es_imagen(&inicio))?);
+        }
+    };
+    let mut todo = vec![];
+    f.read_to_end(&mut todo).map_err(de_disco)?;
+    lector(&todo)
 }
 
 /// Ancho y alto de un archivo de imagen, leyendo solo la cabecera.
@@ -86,9 +116,7 @@ fn leer_imagen(mut f: impl BufRead + Seek, formato: ImageFormat) -> Res<Document
     f.rewind().map_err(de_disco)?;
     let mut dec = ImageReader::with_format(f, formato).into_decoder().map_err(de_imagen)?;
     let (w, h) = dec.dimensions();
-    if w as usize > MAX_LADO || h as usize > MAX_LADO {
-        return Err(format!("La imagen mide {w} × {h} píxeles y el máximo es {MAX_LADO} por lado."));
-    }
+    medir(w, h)?;
     // Las fotos de movil vienen giradas y lo indican aparte.
     let giro = dec.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
     let mut img = DynamicImage::from_decoder(dec).map_err(de_imagen)?;
@@ -99,31 +127,61 @@ fn leer_imagen(mut f: impl BufRead + Seek, formato: ImageFormat) -> Res<Document
     Ok(d)
 }
 
-/// Guarda segun la extension. Escribe primero a un archivo temporal para no estropear
-/// el original si algo falla a medias.
+/// Calidad de JPG mientras no se elija otra.
+pub const CALIDAD: u8 = 95;
+
+/// Extensiones en las que se puede guardar.
+const GUARDABLES: [&str; 12] = ["png", "ora", "jpg", "jpeg", "jfif", "webp", "bmp", "gif", "tif", "tiff", "tga", "qoi"];
+
+/// `false` si es de un formato que solo se puede abrir.
+pub fn se_guarda(ruta: &Path) -> bool {
+    let e = extension(ruta);
+    e == "ico" || GUARDABLES.contains(&e.as_str())
+}
+
+pub fn es_jpg(ruta: &Path) -> bool {
+    matches!(extension(ruta).as_str(), "jpg" | "jpeg" | "jfif")
+}
+
+/// Los colores sobre blanco, para los formatos sin transparencia.
+pub fn sobre_blanco(doc: &Documento) -> Vec<u8> {
+    let v = doc.componer().pixeles();
+    let blanco = |p: &Px| {
+        let q = crate::mezcla::sobre([255; 4], *p, Mezcla::Normal);
+        [q[0], q[1], q[2]]
+    };
+    v.par_iter().map(blanco).collect::<Vec<_>>().into_flattened()
+}
+
+/// Comprime a JPG lo que da `sobre_blanco`.
+pub fn jpg(rgb: &[u8], w: usize, h: usize, ppp: f32, calidad: u8) -> Res<Vec<u8>> {
+    let mut v = vec![];
+    let mut e = JpegEncoder::new_with_quality(&mut v, calidad);
+    e.set_pixel_density(PixelDensity::dpi(ppp.round() as u16));
+    e.encode(rgb, w as u32, h as u32, image::ExtendedColorType::Rgb8).map_err(txt)?;
+    Ok(v)
+}
+
+/// Guarda segun la extension.
 pub fn guardar(doc: &Documento, ruta: &Path) -> Res<()> {
+    guardar_con(doc, ruta, CALIDAD)
+}
+
+/// `calidad` solo cuenta en JPG, de 1 a 100. Escribe primero a un archivo temporal para no
+/// estropear el original si algo falla a medias.
+pub fn guardar_con(doc: &Documento, ruta: &Path, calidad: u8) -> Res<()> {
     let mut datos = Cursor::new(vec![]);
     match extension(ruta).as_str() {
         "ora" => escribir_ora(doc, &mut datos)?,
-        "jpg" | "jpeg" => {
-            // JPG no tiene transparencia: se pone sobre blanco.
-            let v: Vec<u8> = doc
-                .componer()
-                .pixeles()
-                .iter()
-                .flat_map(|&p| {
-                    let q = crate::mezcla::sobre([255; 4], p, Mezcla::Normal);
-                    [q[0], q[1], q[2]]
-                })
-                .collect();
-            let mut jpg = JpegEncoder::new_with_quality(&mut datos, 95);
-            jpg.set_pixel_density(PixelDensity::dpi(doc.ppp.round() as u16));
-            jpg.encode(&v, doc.w as u32, doc.h as u32, image::ExtendedColorType::Rgb8).map_err(txt)?;
-        }
+        _ if es_jpg(ruta) => datos = Cursor::new(jpg(&sobre_blanco(doc), doc.w, doc.h, doc.ppp, calidad)?),
         "png" => escribir_png(doc, &mut datos)?,
+        "ico" if doc.w > 256 || doc.h > 256 => {
+            return Err("Un icono ICO puede medir como mucho 256 × 256 píxeles. Cambia antes el tamaño.".into());
+        }
         e => {
-            let f = ImageFormat::from_extension(e)
-                .ok_or(format!("No se puede guardar como «.{e}». Usa PNG, JPG, WebP, BMP, GIF u ORA."))?;
+            let f = ImageFormat::from_extension(e).filter(|_| se_guarda(ruta)).ok_or_else(|| {
+                format!("No se puede guardar como «.{e}». Usa PNG, JPG, WebP, BMP, GIF, TIFF, TGA, QOI, ICO u ORA.")
+            })?;
             a_imagen(&doc.componer()).write_to(&mut datos, f).map_err(txt)?;
         }
     }
@@ -231,10 +289,7 @@ fn leer_ora(f: impl Read + Seek) -> Res<Documento> {
     let x = roxmltree::Document::parse(&s).map_err(danada)?;
     let raiz = x.root_element();
     let lado = |a: &str| raiz.attribute(a).and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
-    let (w, h) = (lado("w"), lado("h"));
-    if w == 0 || h == 0 || w > MAX_LADO || h > MAX_LADO {
-        return Err(format!("El tamaño que indica no es válido: {w} × {h} píxeles."));
-    }
+    let (w, h) = medir(lado("w"), lado("h"))?;
     let mut capas = vec![];
     let mut activa = None;
     // En el archivo la primera capa es la de arriba. Los grupos se deshacen.
@@ -271,4 +326,9 @@ fn leer_ora(f: impl Read + Seek) -> Res<Documento> {
     }
     d.ppp = raiz.attribute("xres").and_then(|v| v.parse().ok()).and_then(ppp_valida).unwrap_or(d.ppp);
     Ok(d)
+}
+
+/// Los colores de un JPG recien comprimido, para la vista previa.
+pub fn leer_jpg(datos: &[u8]) -> Option<Vec<u8>> {
+    Some(image::load_from_memory_with_format(datos, ImageFormat::Jpeg).ok()?.into_rgb8().into_raw())
 }
