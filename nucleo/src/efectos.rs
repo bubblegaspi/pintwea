@@ -80,16 +80,23 @@ fn promedio(s: &Fuente, n: i32, f: impl Fn(i32) -> [f32; 2]) -> Px {
 /// Promedia la imagen a lo largo de un camino. `mover(q, t)` lleva un punto por su camino, con `t`
 /// desde `desde` hasta `desde + 1`, y debe poder encadenarse: `mover(mover(q, a), b) = mover(q, a + b)`.
 /// Gracias a eso bastan dos pasadas de `k` muestras en lugar de una de `k * k`.
+/// `calidad` (1 a 10) escala `k`: con 5 queda una muestra por pixel de camino.
 fn camino(
     c: &Capa,
     area: Area,
+    calidad: u32,
     borde: Borde,
     no: &AtomicBool,
     desde: f32,
     largo: impl Fn([f32; 2]) -> f32 + Sync,
     mover: impl Fn([f32; 2], f32) -> [f32; 2] + Sync,
 ) -> Recorte {
-    let muestras = |q| largo(q).sqrt().ceil().clamp(1.0, 40.0);
+    let f = calidad.clamp(1, 10) as f32 / 5.0;
+    let muestras = |q| {
+        let l = largo(q).sqrt();
+        // Nunca menos de dos si hay algo que recorrer: con una sola no habria desenfoque.
+        (l * f).ceil().clamp(l.ceil().clamp(1.0, 2.0), 40.0 * f)
+    };
     let medio = |x: i32, y: i32| [x as f32 + 0.5, y as f32 + 0.5];
     let mut s = Fuente::nueva(c, borde);
     // Primera pasada: un tramo corto, tan largo como la separacion entre muestras de la segunda.
@@ -122,12 +129,22 @@ pub fn movimiento(
     angulo: f32,
     distancia: f32,
     centrado: bool,
+    calidad: u32,
     borde: Borde,
     no: &AtomicBool,
 ) -> Recorte {
     let (dy, dx) = angulo.to_radians().sin_cos();
     let desde = if centrado { -0.5 } else { 0.0 };
-    camino(c, area, borde, no, desde, |_| distancia, |q, t| [q[0] + dx * distancia * t, q[1] - dy * distancia * t])
+    camino(
+        c,
+        area,
+        calidad,
+        borde,
+        no,
+        desde,
+        |_| distancia,
+        |q, t| [q[0] + dx * distancia * t, q[1] - dy * distancia * t],
+    )
 }
 
 /// Centro en pixeles a partir de -100..100 %.
@@ -135,22 +152,30 @@ fn centro(c: &Capa, p: [f32; 2]) -> [f32; 2] {
     [c.w as f32 * (0.5 + p[0] / 200.0), c.h as f32 * (0.5 + p[1] / 200.0)]
 }
 
-pub fn radial(c: &Capa, area: Area, angulo: f32, pos: [f32; 2], borde: Borde, no: &AtomicBool) -> Recorte {
+pub fn radial(
+    c: &Capa,
+    area: Area,
+    angulo: f32,
+    pos: [f32; 2],
+    calidad: u32,
+    borde: Borde,
+    no: &AtomicBool,
+) -> Recorte {
     let o = centro(c, pos);
     let total = angulo.to_radians();
     let largo = |q: [f32; 2]| (q[0] - o[0]).hypot(q[1] - o[1]) * total;
-    camino(c, area, borde, no, -0.5, largo, |q, t| {
+    camino(c, area, calidad, borde, no, -0.5, largo, |q, t| {
         let d = [q[0] - o[0], q[1] - o[1]];
         let (sn, cs) = (total * t).sin_cos();
         [o[0] + d[0] * cs - d[1] * sn, o[1] + d[0] * sn + d[1] * cs]
     })
 }
 
-pub fn zoom(c: &Capa, area: Area, cantidad: f32, pos: [f32; 2], no: &AtomicBool) -> Recorte {
+pub fn zoom(c: &Capa, area: Area, cantidad: f32, pos: [f32; 2], calidad: u32, no: &AtomicBool) -> Recorte {
     let o = centro(c, pos);
     let k = 1.0 - cantidad / 100.0 * 0.5;
     let largo = |q: [f32; 2]| (q[0] - o[0]).hypot(q[1] - o[1]) * (1.0 - k);
-    camino(c, area, Borde::Extender, no, 0.0, largo, |q, t| {
+    camino(c, area, calidad, Borde::Extender, no, 0.0, largo, |q, t| {
         let e = k.powf(t);
         [o[0] + (q[0] - o[0]) * e, o[1] + (q[1] - o[1]) * e]
     })

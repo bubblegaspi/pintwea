@@ -9,9 +9,9 @@ const BORDES: [(Borde, &str); 3] =
 
 pub const DESENFOQUES: [Ajuste; 8] = [
     Ajuste::Desenfoque { radio: 5.0, borde: EXTENDER },
-    Ajuste::Movimiento { angulo: 25.0, distancia: 10.0, centrado: true, borde: EXTENDER },
-    Ajuste::Radial { angulo: 2.0, centro: MEDIO, borde: EXTENDER },
-    Ajuste::Zoom { cantidad: 10.0, centro: MEDIO },
+    Ajuste::Movimiento { angulo: 25.0, distancia: 10.0, centrado: true, calidad: 5, borde: EXTENDER },
+    Ajuste::Radial { angulo: 2.0, centro: MEDIO, calidad: 5, borde: EXTENDER },
+    Ajuste::Zoom { cantidad: 10.0, centro: MEDIO, calidad: 5 },
     Ajuste::Lente { radio: 8.0, brillo: 0.0, borde: EXTENDER },
     Ajuste::Superficie { radio: 6.0, umbral: 15.0 },
     Ajuste::Mediana { radio: 5.0, percentil: 50.0 },
@@ -42,20 +42,23 @@ pub fn controles(ui: &mut Ui, a: &mut Ajuste) {
             fila(ui, "Radio", radio, 0.0..=200.0);
             bordes(ui, borde);
         }
-        Ajuste::Movimiento { angulo, distancia, centrado, borde } => {
+        Ajuste::Movimiento { angulo, distancia, centrado, calidad, borde } => {
             dial(ui, "Ángulo", angulo);
             fila(ui, "Distancia", distancia, 1.0..=200.0);
             ui.checkbox(centrado, "Centrado").on_hover_text("Hacia los dos lados en lugar de uno solo");
+            fila_calidad(ui, calidad);
             bordes(ui, borde);
         }
-        Ajuste::Radial { angulo, centro, borde } => {
+        Ajuste::Radial { angulo, centro, calidad, borde } => {
             fila(ui, "Ángulo", angulo, 0.0..=180.0);
             punto(ui, centro);
+            fila_calidad(ui, calidad);
             bordes(ui, borde);
         }
-        Ajuste::Zoom { cantidad, centro } => {
+        Ajuste::Zoom { cantidad, centro, calidad } => {
             fila(ui, "Cantidad", cantidad, 0.0..=100.0);
             punto(ui, centro);
+            fila_calidad(ui, calidad);
         }
         Ajuste::Lente { radio, brillo, borde } => {
             fila(ui, "Radio", radio, 1.0..=100.0);
@@ -154,6 +157,14 @@ fn lista<T: PartialEq + Copy>(ui: &mut Ui, t: &str, v: &mut T, opciones: &[(T, &
 
 fn bordes(ui: &mut Ui, v: &mut Borde) {
     lista(ui, "Bordes", v, &BORDES);
+}
+
+fn fila_calidad(ui: &mut Ui, v: &mut u32) {
+    ui.horizontal(|ui| {
+        let l = etiqueta(ui, "Calidad");
+        ui.spacing_mut().slider_width = 150.0;
+        ui.add(Slider::new(v, 1..=10)).labelled_by(l.id).on_hover_text("Más alta es más suave; más baja, más rápida");
+    });
 }
 
 /// Angulo en grados, eligiendo la direccion con el mouse.

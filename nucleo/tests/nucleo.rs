@@ -347,9 +347,9 @@ fn seleccion_compartida_no_se_copia() {
 fn vecinales() -> Vec<Ajuste> {
     let centro = [20.0, -10.0];
     vec![
-        Ajuste::Movimiento { angulo: 30.0, distancia: 15.0, centrado: true, borde: Borde::Extender },
-        Ajuste::Radial { angulo: 40.0, centro, borde: Borde::Extender },
-        Ajuste::Zoom { cantidad: 60.0, centro },
+        Ajuste::Movimiento { angulo: 30.0, distancia: 15.0, centrado: true, calidad: 5, borde: Borde::Extender },
+        Ajuste::Radial { angulo: 40.0, centro, calidad: 5, borde: Borde::Extender },
+        Ajuste::Zoom { cantidad: 60.0, centro, calidad: 5 },
         Ajuste::Lente { radio: 6.0, brillo: 0.0, borde: Borde::Extender },
         Ajuste::Lente { radio: 6.0, brillo: 80.0, borde: Borde::Extender },
         Ajuste::Superficie { radio: 5.0, umbral: 30.0 },
@@ -396,16 +396,17 @@ fn cada_desenfoque_hace_lo_suyo() {
     let base = Capa::desde_pixeles("p", w, h, &pix);
     let mut c = base.clone();
     let luz = |c: &Capa, x, y| c.px(x, y)[0];
-    Ajuste::Movimiento { angulo: 0.0, distancia: 10.0, centrado: true, borde: Borde::Extender }
+    Ajuste::Movimiento { angulo: 0.0, distancia: 10.0, centrado: true, calidad: 5, borde: Borde::Extender }
         .aplicar(&mut c, &base, None);
     assert!(luz(&c, 46, 50) > 10 && luz(&c, 54, 50) > 10 && luz(&c, 50, 52) == 0);
-    Ajuste::Movimiento { angulo: 90.0, distancia: 10.0, centrado: false, borde: Borde::Extender }
+    Ajuste::Movimiento { angulo: 90.0, distancia: 10.0, centrado: false, calidad: 5, borde: Borde::Extender }
         .aplicar(&mut c, &base, None);
     assert!(luz(&c, 50, 55) > 10 && luz(&c, 50, 45) == 0, "sin centrar va hacia un solo lado");
-    Ajuste::Radial { angulo: 20.0, centro: [0.0, 0.0], borde: Borde::Extender }.aplicar(&mut c, &base, None);
+    Ajuste::Radial { angulo: 20.0, centro: [0.0, 0.0], calidad: 5, borde: Borde::Extender }
+        .aplicar(&mut c, &base, None);
     assert_eq!(luz(&c, 50, 50), 255, "el centro no se mueve");
     assert!(luz(&c, 80, 53) > 5 && luz(&c, 77, 50) == 0, "gira sin acercarse");
-    Ajuste::Zoom { cantidad: 50.0, centro: [0.0, 0.0] }.aplicar(&mut c, &base, None);
+    Ajuste::Zoom { cantidad: 50.0, centro: [0.0, 0.0], calidad: 5 }.aplicar(&mut c, &base, None);
     assert!(luz(&c, 85, 50) > 5 && luz(&c, 80, 54) == 0, "se estira desde el centro");
     Ajuste::Lente { radio: 5.0, brillo: 0.0, borde: Borde::Extender }.aplicar(&mut c, &base, None);
     let suma: u32 = c.extraer(Area::new(40, 40, 61, 61)).iter().map(|p| p[0] as u32).sum();
@@ -532,8 +533,8 @@ fn con_borde(borde: Borde) -> [Ajuste; 4] {
     let centro = [0.0, 0.0];
     [
         Ajuste::Desenfoque { radio: 12.0, borde },
-        Ajuste::Movimiento { angulo: 45.0, distancia: 20.0, centrado: true, borde },
-        Ajuste::Radial { angulo: 30.0, centro, borde },
+        Ajuste::Movimiento { angulo: 45.0, distancia: 20.0, centrado: true, calidad: 5, borde },
+        Ajuste::Radial { angulo: 30.0, centro, calidad: 5, borde },
         Ajuste::Lente { radio: 8.0, brillo: 40.0, borde },
     ]
 }
@@ -578,4 +579,47 @@ fn borde_transparente_del_gaussiano_es_simetrico() {
     let vertical = c.px(100, 0)[3];
     assert_eq!(c.px(0, 4), c.px(199, 4));
     assert!(medio > a && vertical <= medio, "{a} {medio}");
+}
+
+/// Cuantos pixeles cambian entre dos resultados del mismo ajuste sobre `base`.
+fn distintos(base: &Capa, a: Ajuste, b: Ajuste) -> usize {
+    let (mut x, mut y) = (base.clone(), base.clone());
+    a.aplicar(&mut x, base, None);
+    b.aplicar(&mut y, base, None);
+    x.pixeles().iter().zip(y.pixeles()).filter(|(a, b)| (0..4).any(|i| a[i].abs_diff(b[i]) > 8)).count()
+}
+
+/// Rayas finas: cualquier diferencia de muestreo se nota.
+fn rayas() -> Capa {
+    let pix: Vec<Px> =
+        (0..200 * 150).map(|i| if (i % 200 / 7 + i / 200 / 9) % 2 == 0 { ROJO } else { BLANCO }).collect();
+    Capa::desde_pixeles("r", 200, 150, &pix)
+}
+
+#[test]
+fn calidad_de_los_desenfoques_de_recorrido() {
+    let base = rayas();
+    let centro = [0.0, 0.0];
+    let borde = Borde::Extender;
+    let con: [&dyn Fn(u32) -> Ajuste; 3] = [
+        &|calidad| Ajuste::Movimiento { angulo: 20.0, distancia: 80.0, centrado: true, calidad, borde },
+        &|calidad| Ajuste::Radial { angulo: 60.0, centro, calidad, borde },
+        &|calidad| Ajuste::Zoom { cantidad: 80.0, centro, calidad },
+    ];
+    for a in con {
+        assert!(distintos(&base, a(1), a(10)) > 1000, "{:?}", a(1));
+        // Las calidades altas ya casi coinciden.
+        assert!(distintos(&base, a(5), a(10)) < distintos(&base, a(1), a(10)) / 4, "{:?}", a(5));
+    }
+}
+
+#[test]
+fn desenfoques_cancelados_no_escriben_el_resultado() {
+    let base = rayas();
+    let no = std::sync::atomic::AtomicBool::new(true);
+    for a in vecinales() {
+        let mut c = base.clone();
+        a.aplicar_cancelable(&mut c, &base, None, &no);
+        assert_eq!(c.pixeles(), base.pixeles(), "{a:?}");
+    }
 }

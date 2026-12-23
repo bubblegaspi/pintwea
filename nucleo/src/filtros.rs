@@ -139,17 +139,21 @@ pub enum Ajuste {
         angulo: f32,
         distancia: f32,
         centrado: bool,
+        /// De 1 a 10: cuantas muestras se toman. 5 es una por pixel de recorrido.
+        calidad: u32,
         borde: Borde,
     },
     /// Los centros van de -100 a 100 desde el medio de la imagen.
     Radial {
         angulo: f32,
         centro: [f32; 2],
+        calidad: u32,
         borde: Borde,
     },
     Zoom {
         cantidad: f32,
         centro: [f32; 2],
+        calidad: u32,
     },
     Lente {
         radio: f32,
@@ -277,11 +281,15 @@ impl Ajuste {
                 let area = area.cortar(base.area());
                 let entero = |v: f32| v.round() as i32;
                 let r = match *self {
-                    Ajuste::Movimiento { angulo, distancia, centrado, borde } => {
-                        efectos::movimiento(base, area, angulo, distancia, centrado, borde, no)
+                    Ajuste::Movimiento { angulo, distancia, centrado, calidad, borde } => {
+                        efectos::movimiento(base, area, angulo, distancia, centrado, calidad, borde, no)
                     }
-                    Ajuste::Radial { angulo, centro, borde } => efectos::radial(base, area, angulo, centro, borde, no),
-                    Ajuste::Zoom { cantidad, centro } => efectos::zoom(base, area, cantidad, centro, no),
+                    Ajuste::Radial { angulo, centro, calidad, borde } => {
+                        efectos::radial(base, area, angulo, centro, calidad, borde, no)
+                    }
+                    Ajuste::Zoom { cantidad, centro, calidad } => {
+                        efectos::zoom(base, area, cantidad, centro, calidad, no)
+                    }
                     Ajuste::Lente { radio, brillo, borde } => efectos::lente(base, area, radio, brillo, borde, no),
                     Ajuste::Superficie { radio, umbral } => efectos::superficie(base, area, entero(radio), umbral, no),
                     Ajuste::Fragmentos { cantidad, distancia, giro } => {
