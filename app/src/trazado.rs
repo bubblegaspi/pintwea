@@ -3,6 +3,7 @@
 use crate::herramientas::{Accion, Herramienta, Opciones};
 use crate::numero::{self, MAX_PX};
 use crate::pestana::{Entorno, Pestana};
+use crate::suave;
 use eframe::egui::{
     self, Color32, CursorIcon, Key, Modifiers, Painter, Pos2, Rect, Shape, Slider, Stroke, StrokeKind, Ui, vec2,
 };
@@ -539,7 +540,7 @@ fn selector(ui: &mut Ui, elegida: &mut TipoFigura) {
     let (r, resp) = ui.allocate_exact_size(vec2(196.0, 24.0), egui::Sense::click());
     let n = format!("Figura: {}", elegida.nombre());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &n));
-    let v = ui.style().interact(&resp);
+    let v = suave::visuales(ui, &resp, false, true);
     ui.painter().rect_filled(r, 3.0, v.weak_bg_fill);
     let c = v.fg_stroke.color;
     icono(ui.painter(), Rect::from_center_size(r.left_center() + vec2(15.0, 0.0), vec2(18.0, 18.0)), *elegida, c);
@@ -556,12 +557,9 @@ fn selector(ui: &mut Ui, elegida: &mut TipoFigura) {
                     let (r, resp) = ui.allocate_exact_size(vec2(36.0, 36.0), egui::Sense::click());
                     let es = t == *elegida;
                     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, es, t.nombre()));
-                    let v = ui.style().interact_selectable(&resp, es);
-                    if es || resp.hovered() {
-                        ui.painter().rect_filled(r, 5.0, if es { crate::app::ACENTO } else { v.weak_bg_fill });
-                    }
-                    let c = if es { Color32::WHITE } else { v.fg_stroke.color };
-                    icono(ui.painter(), r.shrink(6.0), t, c);
+                    let v = suave::visuales(ui, &resp, es, false);
+                    ui.painter().rect_filled(r, 5.0, v.weak_bg_fill);
+                    icono(ui.painter(), r.shrink(6.0), t, v.fg_stroke.color);
                     if resp.on_hover_text(t.nombre()).clicked() {
                         *elegida = t;
                         ui.close();

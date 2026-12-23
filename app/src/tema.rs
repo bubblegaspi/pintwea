@@ -130,6 +130,7 @@ pub fn preparar(ctx: &egui::Context) {
     f.font_data.insert("Inter".into(), egui::FontData::from_static(include_bytes!("../assets/Inter.ttf")).into());
     f.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "Inter".into());
     ctx.set_fonts(f);
+    crate::suave::preparar(ctx);
     // Ctrl + y Ctrl - son para la imagen, no para la interfaz.
     ctx.options_mut(|o| o.zoom_with_keyboard = false);
     ctx.all_styles_mut(|s| {

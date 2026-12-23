@@ -1,5 +1,5 @@
 //! Dialogo «Imagen nueva», como el de Paint.NET.
-use crate::app::{ACENTO, Fin};
+use crate::app::Fin;
 use crate::traer::{self, Origen};
 use eframe::egui::{
     self, Align, Button, Color32, ComboBox, DragValue, Id, Key, Layout, Modifiers, Popup, Rect, Response, RichText,
@@ -548,7 +548,7 @@ fn botones(ui: &mut Ui) -> Fin {
     ui.allocate_ui_with_layout(vec2(ANCHO, 28.0), Layout::right_to_left(Align::Center), |ui| {
         let tam = vec2(96.0, 28.0);
         let cancelar = ui.add(Button::new("Cancelar").min_size(tam));
-        let crear = Button::new(RichText::new("Crear").color(Color32::WHITE)).fill(ACENTO).min_size(tam);
+        let crear = crate::suave::principal("Crear").min_size(tam);
         let crear = ui.add(crear);
         if cancelar.clicked() {
             fin = Fin::Cancelar;

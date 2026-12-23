@@ -657,11 +657,9 @@ fn lista_fuentes(ui: &mut Ui, lista: &mut Lista, familia: &mut String) {
                     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
                     let actual = *f == familia;
                     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, actual, f.as_str()));
-                    if actual || resp.hovered() {
-                        let c = if actual { ACENTO } else { ui.visuals().widgets.hovered.weak_bg_fill };
-                        ui.painter().rect_filled(r, 3.0, c);
-                    }
-                    let color = ui.visuals().strong_text_color();
+                    let v = crate::suave::visuales(ui, &resp, actual, false);
+                    ui.painter().rect_filled(r, 3.0, v.weak_bg_fill);
+                    let color = if actual { Color32::WHITE } else { ui.visuals().strong_text_color() };
                     let nombre = ui.painter().with_clip_rect(Rect::from_min_size(r.min, vec2(180.0, r.height())));
                     let fuente = egui::FontId::proportional(13.5);
                     nombre.text(r.left_center() + vec2(6.0, 0.0), egui::Align2::LEFT_CENTER, f, fuente, color);
@@ -710,10 +708,9 @@ enum Boton {
 fn boton(ui: &mut Ui, b: Boton, activo: bool, nombre: &str, ayuda: &str) -> bool {
     let (r, resp) = ui.allocate_exact_size(vec2(26.0, 24.0), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, activo, nombre));
-    let v = ui.style().interact_selectable(&resp, activo);
-    let fondo = if activo { ACENTO } else { v.weak_bg_fill };
-    ui.painter().rect_filled(r, 3.0, fondo);
-    let c = if activo { Color32::WHITE } else { v.fg_stroke.color };
+    let v = crate::suave::visuales(ui, &resp, activo, true);
+    ui.painter().rect_filled(r, 3.0, v.weak_bg_fill);
+    let c = v.fg_stroke.color;
     let p = ui.painter();
     let q = |x: f32, y: f32| r.center() + vec2(x, y);
     let linea = |v: &[(f32, f32)], grosor: f32| {

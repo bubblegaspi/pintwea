@@ -5,9 +5,10 @@
 //! La copia es un formato propio y no `.ora`: comprimir un PNG por capa tarda mucho mas y ocuparia
 //! los hilos que dibujan. Aqui los bloques van tal cual, salvo los vacios, los lisos y las
 //! repeticiones. La cabecera lleva los datos para listarla, asi no pueden quedar desparejados.
-use crate::app::{ACENTO, App, Fin};
+use crate::app::{App, Fin};
 use crate::pestana::miniatura;
 use crate::recordar::{AJUSTES, Ajustes, Carpetas};
+use crate::suave;
 use crate::traer::Fallo;
 use eframe::egui::{self, Color32, ColorImage, RichText, TextureHandle, TextureOptions, Ui, vec2};
 use nucleo::documento::MAX_LADO;
@@ -628,16 +629,16 @@ impl App {
     pub fn activar_memoria(&mut self, ctx: &egui::Context, carpetas: Option<Carpetas>, plazos: Plazos) {
         let Some(c) = carpetas else { return };
         let (tx, rx) = channel();
-        let (ctx, envio) = (ctx.clone(), tx.clone());
         let pantalla = ctx.clone();
+        let (ctx, envio) = (ctx.clone(), tx.clone());
         let avisar = move |n| {
             _ = envio.send(n);
             ctx.request_repaint();
         };
         let m = &mut self.memoria;
         m.ajustes = Ajustes::leer(&c);
-        m.enviados = m.ajustes.clone();
         m.ajustes.tema.aplicar(&pantalla);
+        m.enviados = m.ajustes.clone();
         m.noticias = Some((tx, rx));
         m.trabajador = Some(Trabajador::nuevo(c.estado.clone(), plazos, avisar));
         m.carpetas = Some(c);
@@ -848,8 +849,9 @@ pub fn cuerpo(ui: &mut Ui, v: &mut Vec<Abandonada>, cuadros: egui::TextureId) ->
     let alguna = v.iter().any(|a| a.marcada);
     let mut fin = Fin::Seguir;
     ui.horizontal(|ui| {
-        let b = egui::Button::new(RichText::new("Recuperar").color(Color32::WHITE)).fill(ACENTO);
-        if ui.add_enabled(alguna, b).clicked() || alguna && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+        if ui.add_enabled(alguna, suave::principal("Recuperar")).clicked()
+            || alguna && ui.input(|i| i.key_pressed(egui::Key::Enter))
+        {
             fin = Fin::Aceptar;
         }
         let d = ui.add_enabled(alguna, egui::Button::new("Descartar"));

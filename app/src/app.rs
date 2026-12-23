@@ -11,6 +11,7 @@ use crate::numero::{self, MAX_PX};
 use crate::pestana::{Entorno, Pestana, miniatura};
 use crate::recordar::Carpetas;
 use crate::recuperar::{self, Abandonada, Memoria, Plazos};
+use crate::suave;
 use crate::traer::{self, Fallo, Lote, Origen, Traida};
 use crate::vista::Texturas;
 use eframe::egui::{
@@ -1045,8 +1046,8 @@ impl App {
                 ui.checkbox(&mut self.op.iman, "Ajustar a los bordes");
                 op(ui, "Pantalla completa", Orden::PantallaCompleta);
             });
-            ui.menu_button("Ayuda", |ui| op(ui, "Atajos de teclado", Orden::Atajos));
             self.menu_configuracion(ui);
+            ui.menu_button("Ayuda", |ui| op(ui, "Atajos de teclado", Orden::Atajos));
         });
         if pegar_archivo {
             self.dialogo_abrir(ui.ctx(), true);
@@ -1175,12 +1176,9 @@ impl App {
                     let (r, resp) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
                     let elegida = h == self.herramienta;
                     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, elegida, h.nombre()));
-                    let v = ui.style().interact_selectable(&resp, elegida);
-                    if elegida || resp.hovered() {
-                        ui.painter().rect_filled(r, 6.0, if elegida { ACENTO } else { v.weak_bg_fill });
-                    }
-                    let c = if elegida { Color32::WHITE } else { v.fg_stroke.color };
-                    iconos::herramienta(ui.painter(), r.shrink(6.0), h, c);
+                    let v = suave::visuales(ui, &resp, elegida, false);
+                    ui.painter().rect_filled(r, 6.0, v.weak_bg_fill);
+                    iconos::herramienta(ui.painter(), r.shrink(6.0), h, v.fg_stroke.color);
                     let resp = resp.on_hover_ui(|ui| {
                         ui.label(RichText::new(format!("{} ({})", h.nombre(), h.tecla())).strong());
                         ui.label(h.ayuda());
@@ -1296,12 +1294,11 @@ impl App {
                 filas.push(r);
                 let nombre = p.doc.capas[k].nombre.clone();
                 resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, k == activa, &nombre));
+                let t = suave::encima(ui, &resp);
                 let fondo = if k == activa {
-                    ACENTO.gamma_multiply(0.55)
-                } else if resp.hovered() {
-                    ui.visuals().widgets.hovered.weak_bg_fill
+                    ACENTO.gamma_multiply(0.55 + 0.1 * t)
                 } else {
-                    Color32::TRANSPARENT
+                    ui.visuals().widgets.hovered.weak_bg_fill.gamma_multiply(t)
                 };
                 ui.painter().rect_filled(r, 5.0, fondo);
                 let ojo = Rect::from_center_size(r.left_center() + vec2(16.0, 0.0), vec2(26.0, 30.0));
@@ -1450,10 +1447,8 @@ impl App {
             for (i, paso) in p.hist.pasos().iter().enumerate() {
                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
                 resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, i == pos, &paso.nombre));
-                let v = ui.style().interact_selectable(&resp, i == pos);
-                if i == pos || resp.hovered() {
-                    ui.painter().rect_filled(r, 3.0, v.weak_bg_fill);
-                }
+                let v = suave::visuales(ui, &resp, i == pos, false);
+                ui.painter().rect_filled(r, 3.0, v.weak_bg_fill);
                 // Lo que quedo por delante al deshacer se ve apagado.
                 let c = if i > pos { v.text_color().gamma_multiply(0.45) } else { v.text_color() };
                 let icono = Rect::from_center_size(r.left_center() + vec2(14.0, 0.0), vec2(16.0, 16.0));
@@ -1661,7 +1656,7 @@ impl App {
                 }
                 let mut fin = Fin::Seguir;
                 ui.horizontal(|ui| {
-                    let capa = egui::Button::new(RichText::new("Agregar como capa").color(Color32::WHITE)).fill(ACENTO);
+                    let capa = suave::principal("Agregar como capa");
                     if ui.add(capa).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
                         fin = Fin::Aceptar;
                     }
@@ -1708,7 +1703,7 @@ impl App {
                 }
                 let mut fin = Fin::Seguir;
                 ui.horizontal(|ui| {
-                    let b = egui::Button::new(RichText::new(boton).color(Color32::WHITE)).fill(ACENTO);
+                    let b = suave::principal(boton);
                     if ui.add(b).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
                         fin = Fin::Aceptar;
                     }
@@ -1790,7 +1785,7 @@ impl App {
                         }
                     });
                 }
-                let b = egui::Button::new(RichText::new("Entendido").color(Color32::WHITE)).fill(ACENTO);
+                let b = suave::principal("Entendido");
                 if ui.add(b).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) { Fin::Cancelar } else { Fin::Seguir }
             }
             Dialogo::Recuperar(v) => recuperar::cuerpo(ui, v, self.texturas.cuadros.id()),
@@ -2029,7 +2024,7 @@ pub(crate) enum Fin {
 fn botones(ui: &mut Ui, aceptar: &str) -> Fin {
     let mut fin = Fin::Seguir;
     ui.horizontal(|ui| {
-        let b = egui::Button::new(RichText::new(aceptar).color(Color32::WHITE)).fill(ACENTO);
+        let b = suave::principal(aceptar);
         if ui.add(b).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
             fin = Fin::Aceptar;
         }
@@ -2096,9 +2091,9 @@ fn pestana(ui: &mut Ui, p: &mut Pestana, activa: bool, cuadros: egui::TextureId)
     let titulo = format!("{}{punto}", p.nombre);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, activa, &titulo));
     let pinta = ui.painter().clone();
-    if activa || resp.hovered() {
-        pinta.rect_filled(r, 4.0, Color32::from_gray(if activa { 62 } else { 50 }));
-    }
+    let quieta = ui.visuals().widgets.inactive.weak_bg_fill;
+    let t = if activa { 1.0 } else { 0.55 * suave::encima(ui, &resp) };
+    pinta.rect_filled(r, 4.0, quieta.gamma_multiply(t));
     if activa {
         pinta.rect_filled(Rect::from_min_max(r.left_bottom() - vec2(0.0, 2.0), r.right_bottom()), 0.0, ACENTO);
     }
@@ -2118,9 +2113,7 @@ fn pestana(ui: &mut Ui, p: &mut Pestana, activa: bool, cuadros: egui::TextureId)
     let c = Rect::from_center_size(egui::pos2(r.right() - MARGEN - 9.0, medio), vec2(18.0, 18.0));
     let x = ui.interact(c, resp.id.with("cerrar"), Sense::click());
     x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Cerrar {}", p.nombre)));
-    if x.hovered() {
-        pinta.rect_filled(c, 3.0, Color32::from_gray(85));
-    }
+    pinta.rect_filled(c, 3.0, ui.visuals().widgets.active.weak_bg_fill.gamma_multiply(suave::encima(ui, &x)));
     let v = ui.style().interact(&x).fg_stroke;
     let q = c.shrink(5.5);
     pinta.line_segment([q.left_top(), q.right_bottom()], Stroke::new(1.3, v.color));

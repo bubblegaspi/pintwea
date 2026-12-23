@@ -290,10 +290,8 @@ fn boton_icono(
 ) -> bool {
     let resp = ui.interact(r, ui.scope_id().with(nombre), Sense::click()).on_hover_text(ayuda);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, nombre));
-    let estilo = ui.style().interact(&resp);
-    if resp.hovered() {
-        ui.painter().rect_filled(r, 3.0, estilo.weak_bg_fill);
-    }
+    let estilo = crate::suave::visuales(ui, &resp, false, false);
+    ui.painter().rect_filled(r, 3.0, estilo.weak_bg_fill);
     dibujo(ui.painter(), r.shrink(2.0), estilo.fg_stroke.color);
     resp.clicked()
 }

@@ -1,4 +1,4 @@
-//! Temas.
+//! Temas y transiciones al pasar el mouse.
 use super::*;
 use crate::tema::Tema;
 use eframe::egui::{Color32, Role};
@@ -74,4 +74,41 @@ fn el_tema_se_recuerda() {
     }
     assert_eq!(Ajustes::de_texto("tema=rosa\n").tema, Tema::Oscuro);
     assert_eq!(Ajustes::de_texto("color_mas=true\n").tema, Tema::Oscuro, "los ajustes de antes no lo traen");
+}
+
+/// El color de la pantalla a la izquierda del texto de un boton, donde solo hay relleno.
+fn relleno(t: &mut Harness<App>, n: &str) -> i32 {
+    let r = t.get_by_label(n).rect();
+    let img = t.render().unwrap();
+    img.get_pixel(r.left() as u32 + 4, r.center().y as u32).0[0] as i32
+}
+
+#[test]
+fn el_resaltado_se_va_de_a_poco_y_despues_se_queda_quieto() {
+    // Un boton de egui y una herramienta, que se dibuja a mano.
+    for nombre in ["Duplicar", "Lazo"] {
+        let mut t = Harness::builder()
+            .with_size(vec2(1280.0, 800.0))
+            .with_step_dt(1.0 / 60.0)
+            .wgpu()
+            .build_eframe(|cc| App::nueva(&cc.egui_ctx, vec![]));
+        t.run_steps(60);
+        let quieto = relleno(&mut t, nombre);
+        let p = t.get_by_label(nombre).rect().center();
+        t.event(Event::PointerMoved(p));
+        t.run_steps(12);
+        let encima = relleno(&mut t, nombre);
+        assert!(encima > quieto + 8, "{nombre}: {quieto} y {encima}");
+        t.event(Event::PointerMoved(Pos2::new(500.0, 780.0)));
+        let mut v = vec![];
+        for _ in 0..30 {
+            t.step();
+            v.push(relleno(&mut t, nombre));
+        }
+        assert!(v.windows(2).all(|w| w[1] <= w[0]), "{nombre}: baja sin saltos {v:?}");
+        assert!(v.iter().filter(|c| **c < encima && **c > quieto).count() >= 4, "{nombre}: {v:?}");
+        assert_eq!(*v.last().unwrap(), quieto);
+        // Ya quieto, nadie pide redibujar: con el mouse parado la app no gasta nada.
+        assert!(!t.ctx.has_requested_repaint(), "{nombre} sigue pidiendo cuadros");
+    }
 }

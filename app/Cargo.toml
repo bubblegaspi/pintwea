@@ -8,7 +8,8 @@ rust-version.workspace = true
 [dependencies]
 nucleo = { path = "../nucleo" }
 # Sin "clipboard": del portapapeles se encarga la app (traer.rs), que tambien entiende archivos.
-eframe = { version = "0.38", default-features = false, features = ["accesskit", "default_fonts", "links", "system_fonts", "wayland", "wgpu", "x11"] }
+# "experimental" deja cambiar el estilo de cada tipo de control (suave.rs).
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "default_fonts", "experimental", "links", "system_fonts", "wayland", "wgpu", "x11"] }
 # Solo para activar sus opciones normales (bordes de ventana, etc.), que eframe da por defecto.
 winit = "0.30"
 rayon = "1.12"
