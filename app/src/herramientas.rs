@@ -45,9 +45,9 @@ impl Herramienta {
         Degradado,
         Cuentagotas,
         Clonar,
-        Texto,
         Linea,
         Figuras,
+        Texto,
     ];
 
     pub fn nombre(self) -> &'static str {
