@@ -8,6 +8,12 @@ use nucleo::filtros::{Ajuste, Borde};
 use nucleo::{Combinar, Documento};
 
 const NEGRO: [u8; 4] = [0, 0, 0, 255];
+mod clonar;
+mod curvas;
+mod formatos;
+mod recuperar;
+mod texto;
+
 const BLANCO: [u8; 4] = [255; 4];
 const ROJO: [u8; 4] = [255, 0, 0, 255];
 
