@@ -8,6 +8,7 @@ mod iconos;
 mod pestana;
 #[cfg(test)]
 mod pruebas;
+mod traer;
 mod vista;
 
 use eframe::egui;
@@ -20,6 +21,8 @@ fn main() -> eframe::Result {
             .with_app_id("lienzo")
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([760.0, 480.0]),
+        // Ctrl+C, X y V llegan como teclas normales: ver `App::raw_input_hook`.
+        clipboard_shortcuts: false,
         ..Default::default()
     };
     eframe::run_native("lienzo", opciones, Box::new(|cc| Ok(Box::new(app::App::nueva(&cc.egui_ctx, rutas)))))

@@ -3,7 +3,7 @@ use crate::{Capa, Documento, Mezcla, Px};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbaImage};
 use rayon::prelude::*;
 use std::fs::File;
-use std::io::{BufReader, Cursor, Read, Seek, Write};
+use std::io::{BufRead, BufReader, Cursor, Read, Seek, Write};
 use std::path::Path;
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
@@ -27,6 +27,15 @@ pub fn abrir(ruta: &Path) -> Res<Documento> {
     if guarda_capas(ruta) {
         return leer_ora(f);
     }
+    leer_imagen(f)
+}
+
+/// Lee una imagen que ya esta en memoria (portapapeles, descargas). El formato se detecta solo.
+pub fn abrir_datos(datos: &[u8]) -> Res<Documento> {
+    if datos.starts_with(b"PK") { leer_ora(Cursor::new(datos)) } else { leer_imagen(Cursor::new(datos)) }
+}
+
+fn leer_imagen(f: impl BufRead + Seek) -> Res<Documento> {
     let lector = ImageReader::new(f).with_guessed_format().map_err(txt)?;
     let mut dec = lector.into_decoder().map_err(txt)?;
     let (w, h) = dec.dimensions();

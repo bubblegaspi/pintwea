@@ -4,6 +4,7 @@ use crate::color::{self, Tono};
 use crate::herramientas::{Herramienta, Opciones};
 use crate::iconos;
 use crate::pestana::{Entorno, Pestana};
+use crate::traer::{self, Traida};
 use crate::vista::Texturas;
 use eframe::egui::{
     self, Align, Color32, ColorImage, Key, KeyboardShortcut as Atajo, Layout, Modifiers, Panel, Rect, RichText, Sense,
@@ -31,6 +32,8 @@ enum Mensaje {
     },
     SinGuardar,
     PegarArchivo(Result<Documento, String>),
+    /// Lo que habia en el portapapeles.
+    Pegar(Result<Vec<Traida>, String>),
     /// Vista previa lista; `None` si se cancelo.
     Ajustado {
         numero: u64,
@@ -342,6 +345,11 @@ impl App {
                     self.herramienta = Herramienta::Mover;
                     self.p().pegar(d.w, d.h, pix);
                 }
+                Mensaje::Pegar(Ok(v)) if v.is_empty() => self.pegar_interno(),
+                Mensaje::Pegar(Ok(v)) => self.pegar_traidas(v),
+                Mensaje::Pegar(Err(e)) => {
+                    self.dialogo = Some(Dialogo::Error(format!("No se pudo pegar:\n{e}")));
+                }
                 Mensaje::PegarArchivo(Err(e)) => self.dialogo = Some(Dialogo::Error(e)),
                 Mensaje::Guardada { id, paso, ruta, r: Ok(()) } => {
                     self.avisar(format!("Guardado en {}", ruta.display()));
@@ -449,25 +457,49 @@ impl App {
         true
     }
 
-    fn pegar(&mut self) {
-        let mut img = None;
-        if !cfg!(test)
-            && let Some(c) = self.clip()
-        {
-            match c.get_image() {
-                Ok(i) => img = Some((i.width, i.height, i.bytes.as_chunks::<4>().0.to_vec())),
-                Err(arboard::Error::ContentNotAvailable) => {
-                    return self.avisar("El portapapeles no tiene ninguna imagen");
-                }
-                Err(_) => {}
-            }
+    fn pegar(&mut self, ctx: &egui::Context) {
+        if cfg!(test) {
+            return self.pegar_interno();
         }
-        // Si el sistema no deja leer el portapapeles, al menos funciona dentro del programa.
-        let Some((w, h, pix)) = img.or_else(|| self.copiado.clone()) else {
+        self.en_hilo(ctx, || Mensaje::Pegar(traer::portapapeles()));
+    }
+
+    /// Lo ultimo que se copio aqui, por si el sistema no deja leer el portapapeles.
+    fn pegar_interno(&mut self) {
+        let Some((w, h, pix)) = self.copiado.clone() else {
             return self.avisar("El portapapeles no tiene ninguna imagen");
         };
         self.herramienta = Herramienta::Mover;
         self.p().pegar(w, h, pix);
+    }
+
+    /// Cada imagen queda en su propia capa.
+    pub fn pegar_traidas(&mut self, v: Vec<Traida>) {
+        self.herramienta = Herramienta::Mover;
+        for t in v {
+            let pix = t.doc.componer().pixeles();
+            self.p().pegar(t.doc.w, t.doc.h, pix);
+        }
+    }
+
+    /// Convierte Ctrl+C, X y V. Escribiendo en un campo son de texto; si no, de imagen.
+    pub fn teclas_portapapeles(&mut self, eventos: &mut [egui::Event], escribiendo: bool) {
+        for e in eventos {
+            let egui::Event::Key { key, pressed: true, modifiers, .. } = e else { continue };
+            if !modifiers.command_only() {
+                continue;
+            }
+            *e = match key {
+                Key::C => egui::Event::Copy,
+                Key::X => egui::Event::Cut,
+                Key::V if escribiendo => {
+                    let texto = self.clip().and_then(|c| c.get_text().ok()).unwrap_or_default();
+                    egui::Event::Paste(texto.replace("\r\n", "\n"))
+                }
+                Key::V => egui::Event::Paste(String::new()),
+                _ => continue,
+            };
+        }
     }
 
     // ---- Ordenes ----
@@ -498,7 +530,7 @@ impl App {
                     self.p().editar("Cortar", borrar);
                 }
             }
-            Orden::Pegar => self.pegar(),
+            Orden::Pegar => self.pegar(ctx),
             Orden::Borrar => self.p().editar("Borrar selección", borrar),
             Orden::Rellenar => self.p().editar("Rellenar", |d| {
                 let sel = d.seleccion.clone();
@@ -1462,6 +1494,20 @@ impl App {
 }
 
 impl eframe::App for App {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, entrada: &mut egui::RawInput) {
+        self.teclas_portapapeles(&mut entrada.events, ctx.text_edit_focused());
+    }
+
+    fn output_hook(&mut self, _: &egui::Context, salida: &mut egui::FullOutput) {
+        for c in &salida.platform_output.commands {
+            if let egui::OutputCommand::CopyText(t) = c
+                && let Some(c) = self.clip()
+            {
+                _ = c.set_text(t.clone());
+            }
+        }
+    }
+
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.recibir();

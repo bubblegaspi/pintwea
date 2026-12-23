@@ -5,9 +5,15 @@ edition.workspace = true
 
 [dependencies]
 nucleo = { path = "../nucleo" }
-eframe = "0.38"
+# Sin "clipboard": del portapapeles se encarga la app (traer.rs), que tambien entiende archivos.
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "default_fonts", "links", "system_fonts", "wayland", "wgpu", "x11"] }
+# Solo para activar sus opciones normales (bordes de ventana, etc.), que eframe da por defecto.
+winit = "0.30"
 rayon = "1.12"
 rfd = "0.18"
+base64 = "0.23"
+percent-encoding = "2.3"
+ureq = "3"
 arboard = { version = "3.7", features = ["wayland-data-control"] }
 
 [dev-dependencies]

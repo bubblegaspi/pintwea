@@ -783,3 +783,30 @@ fn f11_pide_pantalla_completa() {
         assert_eq!(pedidos.iter().filter(|c| **c == ViewportCommand::Fullscreen(true)).count(), 1, "{pedidos:?}");
     }
 }
+
+#[test]
+fn teclas_del_portapapeles() {
+    let mut t = abrir(300, 200);
+    let tecla = |key, modifiers| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+    let mut v = [
+        tecla(Key::C, Modifiers::COMMAND),
+        tecla(Key::X, Modifiers::COMMAND),
+        tecla(Key::V, Modifiers::COMMAND),
+        tecla(Key::X, Modifiers::COMMAND | Modifiers::SHIFT),
+        tecla(Key::V, Modifiers::NONE),
+    ];
+    let iguales = v[3..].to_vec();
+    t.state_mut().teclas_portapapeles(&mut v, false);
+    assert_eq!(v[..3], [Event::Copy, Event::Cut, Event::Paste(String::new())]);
+    assert_eq!(v[3..], iguales, "Ctrl+Mayus+X recorta y V sola no hace nada");
+    // Varias imagenes copiadas a la vez: una capa para cada una.
+    let traida = |n: usize| crate::traer::Traida {
+        nombre: "x".into(),
+        ruta: None,
+        doc: Documento::nuevo(20 * n, 20, Some(ROJO)),
+    };
+    t.state_mut().pegar_traidas(vec![traida(1), traida(2)]);
+    t.run_steps(2);
+    assert_eq!(t.state_mut().p().doc.capas.len(), 3);
+    assert_eq!(px(&t, 150, 100), ROJO);
+}
