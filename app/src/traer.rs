@@ -193,7 +193,7 @@ mod pruebas {
 
     #[test]
     fn lee_archivos_y_datos() {
-        let dir = std::env::temp_dir().join(format!("lienzo-traer-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("pintwea-traer-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let r = dir.join("foto ñ.png");
         archivo::guardar(&Documento::nuevo(12, 7, Some([1, 2, 3, 255])), &r).unwrap();

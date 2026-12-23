@@ -1,5 +1,5 @@
 [package]
-name = "lienzo"
+name = "pintwea"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

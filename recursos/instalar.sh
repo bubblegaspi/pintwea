@@ -2,7 +2,7 @@
 # Instala el programa para tu usuario, con su icono y su entrada en el menu de aplicaciones.
 # Uso: recursos/instalar.sh [--quitar]
 set -eu
-id=lienzo
+id=pintwea
 base=$(cd "$(dirname "$0")" && pwd)
 datos=${XDG_DATA_HOME:-$HOME/.local/share}
 bin=$HOME/.local/bin

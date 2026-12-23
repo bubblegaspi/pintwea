@@ -12,7 +12,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 /// Nombre de la carpeta de la aplicacion, tanto en el estado como en la configuracion.
-const CARPETA: &str = "lienzo";
+const CARPETA: &str = "pintwea";
 pub const AJUSTES: &str = "ajustes";
 const RECIENTES: &str = "recientes";
 const MAX_RECIENTES: usize = 10;

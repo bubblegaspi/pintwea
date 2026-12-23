@@ -286,7 +286,7 @@ fn capas_y_geometria() {
 
 #[test]
 fn archivos() {
-    let dir = std::env::temp_dir().join(format!("lienzo-prueba-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pintwea-prueba-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut d = Documento::nuevo(90, 70, Some(BLANCO));
     d.agregar_capa();
@@ -504,7 +504,7 @@ fn iman_al_mover_y_estirar() {
 
 #[test]
 fn la_resolucion_se_guarda_y_se_lee() {
-    let dir = std::env::temp_dir().join(format!("lienzo-ppp-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pintwea-ppp-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut d = Documento::nuevo(5, 3, Some(ROJO));
     assert_eq!(d.ppp, 96.0);
@@ -699,7 +699,7 @@ fn se_explica_por_que_no_se_abre() {
         assert!(error(b).starts_with(esperado), "{esperado}: {}", error(b));
     }
     // Cortada a la mitad, y un archivo de capas roto.
-    let dir = std::env::temp_dir().join(format!("lienzo-rotos-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pintwea-rotos-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     for n in ["a.png", "a.jpg", "a.ora", "a.webp", "a.bmp", "a.gif", "a.tiff", "a.tga", "a.qoi", "a.ico"] {
         let r = dir.join(n);

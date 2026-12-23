@@ -11,13 +11,13 @@ struct Temporal(PathBuf);
 
 impl Temporal {
     fn nuevo(nombre: &str) -> Self {
-        let d = std::env::temp_dir().join(format!("lienzo-rec-{nombre}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("pintwea-rec-{nombre}-{}", std::process::id()));
         _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         Self(d)
     }
     fn copias(&self) -> PathBuf {
-        self.0.join("estado/lienzo/recuperacion")
+        self.0.join("estado/pintwea/recuperacion")
     }
 }
 
@@ -396,7 +396,7 @@ fn recientes_en_orden_con_tope_y_archivos_que_faltan() {
 #[test]
 fn ajustes_se_recuerdan_y_los_rotos_no_estorban() {
     let d = Temporal::nuevo("ajustes");
-    let config = d.0.join("config/lienzo");
+    let config = d.0.join("config/pintwea");
     fs::create_dir_all(&config).unwrap();
     fs::write(config.join("ajustes"), b"\xff\0ventana=axb\nalto_color=nan\nancho_paneles=-3\n???").unwrap();
     // Una carpeta donde deberia haber un archivo.
@@ -449,7 +449,7 @@ fn sin_carpetas_no_se_toca_el_disco() {
     assert!(Carpetas::del_usuario().is_none());
 }
 
-/// `cargo test --release -p lienzo medir_copia_4k -- --ignored --nocapture`
+/// `cargo test --release -p pintwea medir_copia_4k -- --ignored --nocapture`
 #[test]
 #[ignore]
 fn medir_copia_4k() {

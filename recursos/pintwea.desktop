@@ -1,14 +1,14 @@
 [Desktop Entry]
 Type=Application
-Name=Lienzo
+Name=Pintwea
 GenericName=Editor de imágenes
 GenericName[en]=Image Editor
 Comment=Editor de imágenes sencillo con capas
 Comment[en]=Simple image editor with layers
-Exec=lienzo %F
-Icon=lienzo
+Exec=pintwea %F
+Icon=pintwea
 Terminal=false
 Categories=Graphics;2DGraphics;RasterGraphics;
 Keywords=imagen;foto;dibujar;pintar;capas;image;photo;paint;draw;layers;
 MimeType=image/png;image/jpeg;image/webp;image/bmp;image/gif;image/tiff;image/avif;image/heif;image/jxl;image/svg+xml;image/openraster;image/vnd.adobe.photoshop;image/x-paintnet;image/qoi;image/x-tga;image/vnd.microsoft.icon;application/x-krita;
-StartupWMClass=lienzo
+StartupWMClass=pintwea

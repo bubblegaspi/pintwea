@@ -1,4 +1,4 @@
-//! Nucleo de dibujo de Lienzo: capas, seleccion, pinceles, filtros, historial y archivos.
+//! Nucleo de dibujo de Pintwea: capas, seleccion, pinceles, filtros, historial y archivos.
 //! No sabe nada de la interfaz.
 
 pub mod archivo;

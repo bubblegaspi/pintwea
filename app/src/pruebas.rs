@@ -273,7 +273,7 @@ fn cerrar_con_cambios_pregunta() {
 
 #[test]
 fn guardar_y_abrir_en_segundo_plano() {
-    let dir = std::env::temp_dir().join(format!("lienzo-ui-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pintwea-ui-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let ruta = dir.join("dibujo.png");
     let mut t = abrir(300, 200);
@@ -1334,7 +1334,7 @@ fn imagen_nueva_portapapeles_que_llega_tarde() {
 fn los_errores_se_entienden() {
     use crate::traer::Fallo;
     let mut t = abrir(300, 200);
-    let dir = std::env::temp_dir().join(format!("lienzo-fallos-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pintwea-fallos-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let video = dir.join("vacaciones.mp4");
     std::fs::write(&video, b"\0\0\0\x20ftypisom\0\0\x02\0isomiso2").unwrap();

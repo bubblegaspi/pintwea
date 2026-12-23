@@ -30,8 +30,8 @@ fn main() -> eframe::Result {
     let icono = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icono.png")).unwrap_or_default();
     let opciones = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Lienzo")
-            .with_app_id("lienzo")
+            .with_title("Pintwea")
+            .with_app_id("pintwea")
             .with_icon(icono)
             .with_inner_size(tamano)
             .with_maximized(maximizada)
@@ -41,7 +41,7 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        "lienzo",
+        "pintwea",
         opciones,
         Box::new(|cc| {
             let mut app = app::App::nueva(&cc.egui_ctx, rutas);

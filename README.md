@@ -1,45 +1,63 @@
 <p align="center"><img src="recursos/icono.svg" width="96" alt=""></p>
-<h1 align="center">Lienzo</h1>
-<p align="center">A simple, fast image editor for Linux, inspired by the ease of Paint.NET.<br><a href="README.es.md">Español</a></p>
+<h1 align="center">Pintwea</h1>
+<p align="center">Editor de imágenes sencillo y rápido para Linux, inspirado en la comodidad de Paint.NET.</p>
 
-![Main window](recursos/capturas/principal.png)
+![Ventana principal](recursos/capturas/principal.png)
 
-> The interface is currently in Spanish only.
+## Qué trae
 
-## Features
+- **Capas** con opacidad, 14 modos de mezcla y orden arrastrando.
+- **Dibujo:** pincel, lápiz, borrador, difuminar, bote, degradado, tampón de clonar, texto, líneas con curva y flechas, y 16 figuras que se ajustan después de dibujarlas.
+- **Selección:** rectángulo, elipse, lazo y varita mágica con tolerancia en vivo; sumar, restar y cruzar.
+- **Mover, girar y escalar** con imán a bordes y centros.
+- **Ajustes y efectos** con vista previa: curvas, niveles, brillo, tono, ocho desenfoques, ruido, enfocar y pixelar.
+- **Historial** completo, varias imágenes en pestañas con vista previa, pegar y arrastrar desde otros programas.
+- **Recupera el trabajo** sin guardar si el programa o el equipo se apagan de golpe.
 
-- **Layers** with opacity, 14 blend modes and drag-to-reorder.
-- **Drawing:** brush, pencil, eraser, blur brush, bucket, gradient, clone stamp, text, curved lines with arrowheads, and 16 shapes that stay adjustable after you draw them.
-- **Selection:** rectangle, ellipse, lasso and magic wand with live tolerance; add, subtract and intersect.
-- **Move, rotate and scale** with snapping to edges and centres.
-- **Adjustments and effects** with live preview: curves, levels, brightness, hue, eight blurs, noise, sharpen and pixelate.
-- Full **history**, several images in tabs with thumbnails, paste and drag & drop from other programs.
-- **Recovers unsaved work** after a crash or power cut.
-
-## Formats
+## Formatos
 
 | | |
 |---|---|
-| With layers | ORA (open and save), Paint.NET PDN and Photoshop PSD (open) |
-| Open and save | PNG, JPG with selectable quality, WebP, BMP, GIF, TIFF, TGA, QOI, ICO |
-| Open only | AVIF, JPEG XL, SVG, Krita KRA, PNM, HEIC (needs `libheif`) |
+| Con capas | ORA (abrir y guardar), PDN de Paint.NET y PSD de Photoshop (abrir) |
+| Abrir y guardar | PNG, JPG con calidad a elegir, WebP, BMP, GIF, TIFF, TGA, QOI, ICO |
+| Solo abrir | AVIF, JPEG XL, SVG, KRA de Krita, PNM, HEIC (necesita `libheif`) |
 
-PSD files that use effects or adjustment layers open as the flattened image.
+De un PSD con efectos o capas de ajuste se abre la imagen ya compuesta.
 
-## Install
+## Instalar
 
-Download the `.tar.gz` from the [latest release](../../releases/latest), unpack it and run `recursos/instalar.sh`.
-It installs for your user only; `--quitar` uninstalls.
+Descarga el `.tar.gz` de la [última versión](../../releases/latest), descomprímelo y ejecuta `recursos/instalar.sh`.
+Copia el programa a `~/.local/bin` y lo pone en el menú de aplicaciones con su icono, sin pedir contraseña. Con
+`--quitar` lo desinstala.
 
-To build from source you need [Rust](https://rustup.rs) 1.96 or later and the Wayland and xkbcommon headers
-(already there on Arch; `libwayland-dev libxkbcommon-dev` on Debian and Ubuntu):
+Desde el código hace falta [Rust](https://rustup.rs) 1.96 o posterior y las cabeceras de Wayland y xkbcommon
+(en Arch ya vienen; en Debian y Ubuntu, `libwayland-dev libxkbcommon-dev`):
 
-    cargo run --release -- [image...]
+    cargo run --release -- [imagen...]
     recursos/instalar.sh
 
-Works on Wayland and X11. Code, comments and commits are in Spanish; the [Spanish README](README.es.md) explains how it is built.
+La interfaz está en español. Funciona en Wayland y X11.
 
-## License
+## Cómo está hecho
 
-[MIT](LICENSE). The bundled Inter font is under the [SIL OFL](app/assets/Inter-OFL.txt).
-Paint.NET is a trademark of dotPDN LLC; this project is not affiliated with it and uses none of its code.
+- `nucleo/`: capas, selección, pinceles, filtros, historial y archivos. No sabe nada de la interfaz.
+- `app/`: la ventana, con [egui](https://github.com/emilk/egui) sobre wgpu.
+
+Cada capa son bloques de 64×64 en `Arc`. Copiar el documento copia punteros, así que un paso del historial solo ocupa
+lo que cambió, y la vista sabe qué redibujar comparando punteros (`Documento::mismo_bloque`). Los trazos pintan siempre
+sobre la capa original con la cobertura acumulada: repasar una zona no suma opacidad. Las figuras y el texto se guardan
+como geometría mientras no se fijan y se vuelven a dibujar desde ella en cada cambio.
+
+winit no admite arrastrar archivos en Wayland, así que `app/src/soltar.rs` escucha al compositor con su propia cola de
+eventos. El portapapeles lo maneja la app (`app/src/traer.rs`), porque egui no entiende archivos copiados.
+
+Las copias de recuperación van a `~/.local/state/pintwea/` y los ajustes a `~/.config/pintwea/`.
+
+    cargo test --release
+    CAPTURAS=/tmp/capturas cargo test --release -p pintwea     # guarda imágenes de la interfaz (la carpeta debe existir)
+    cargo run --release -p nucleo --example velocidad         # tiempos con una imagen 4K
+
+## Licencia
+
+[MIT](LICENSE). La fuente Inter (`app/assets/`) tiene licencia [SIL OFL](app/assets/Inter-OFL.txt).
+Paint.NET es una marca de dotPDN LLC; este proyecto no tiene relación con ella ni usa su código.

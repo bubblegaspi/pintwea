@@ -37,10 +37,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          d=lienzo-${GITHUB_REF_NAME}-linux-x86_64
+          d=pintwea-${GITHUB_REF_NAME}-linux-x86_64
           mkdir -p $d/recursos
-          strip target/release/lienzo
-          cp target/release/lienzo README.md LICENSE $d/
-          cp recursos/icono.svg recursos/lienzo.desktop recursos/instalar.sh $d/recursos/
+          strip target/release/pintwea
+          cp target/release/pintwea README.md LICENSE $d/
+          cp recursos/icono.svg recursos/pintwea.desktop recursos/instalar.sh $d/recursos/
           tar czf $d.tar.gz $d
           gh release create "$GITHUB_REF_NAME" $d.tar.gz --generate-notes
