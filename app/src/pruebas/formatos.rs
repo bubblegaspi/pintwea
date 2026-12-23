@@ -160,3 +160,30 @@ fn preguntar_antes_de_reemplazar() {
     assert_eq!(t.state().memoria.ajustes.formato.as_deref(), Some("webp"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn guardar_varias_veces_seguidas_deja_lo_ultimo() {
+    let dir = std::env::temp_dir().join(format!("seguidas-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let ruta = dir.join("a.png");
+    let mut t = abrir(900, 700);
+    let ctx = t.ctx.clone();
+    t.state_mut().p().ruta = Some(ruta.clone());
+    for vuelta in 0..10u8 {
+        // Cada imagen pesa menos que la anterior: sin turnos, la ultima terminaria antes.
+        for (n, detalle) in [(1, 9), (2, 3), (3, 1)] {
+            let marca = [vuelta, n, 0, 255];
+            let v: Vec<_> = (0..900 * 700)
+                .map(|i| if i == 0 { marca } else { [(i * i % (detalle * 28)) as u8, 0, 0, 255] })
+                .collect();
+            t.state_mut().p().editar("x", |d| {
+                d.capas[0] = d.capas[0].con_pixeles(900, 700, &v);
+                true
+            });
+            t.state_mut().guardar(&ctx, false);
+        }
+        esperar(&mut t, |a| !a.pestanas[a.actual].hist.modificado());
+        assert_eq!(archivo::abrir(&ruta).unwrap().color_en(0, 0), [vuelta, 3, 0, 255]);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

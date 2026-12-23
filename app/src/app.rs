@@ -245,6 +245,8 @@ pub struct App {
     tx: Sender<Mensaje>,
     rx: Receiver<Mensaje>,
     esperando: usize,
+    /// Se cierra cuando termina el ultimo guardado que se pidio.
+    turno: Option<Receiver<()>>,
     cerrar_al_guardar: Option<u64>,
     pub salir: bool,
     pub memoria: Memoria,
@@ -286,6 +288,7 @@ impl App {
             tx,
             rx,
             esperando: 0,
+            turno: None,
             cerrar_al_guardar: None,
             salir: false,
             memoria: Default::default(),
@@ -334,6 +337,22 @@ impl App {
         self.esperando += 1;
         std::thread::spawn(move || {
             _ = tx.send(f());
+            ctx.request_repaint();
+        });
+    }
+
+    /// Como `en_hilo`, pero despues del anterior: si se guarda dos veces seguidas, en el disco tiene
+    /// que quedar lo ultimo.
+    fn en_turno(&mut self, ctx: &egui::Context, f: impl FnOnce() -> Mensaje + Send + 'static) {
+        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        let (fin, espera) = channel::<()>();
+        let anterior = self.turno.replace(espera);
+        self.esperando += 1;
+        std::thread::spawn(move || {
+            // Nadie manda nada: deja de esperar cuando el otro hilo suelta su punta.
+            _ = anterior.map(|a| a.recv());
+            _ = tx.send(f());
+            drop(fin);
             ctx.request_repaint();
         });
     }
@@ -387,7 +406,8 @@ impl App {
             self.avisar("La imagen tiene capas: OpenRaster (.ora) las conserva, los demás formatos las juntan");
         }
         let padre = self.nombre_ventana();
-        self.en_hilo(ctx, move || {
+        let elegida = directa.is_some();
+        let tarea = move || {
             let (ruta, existe) = match directa {
                 Some(r) => (r, false),
                 None => {
@@ -402,7 +422,8 @@ impl App {
             };
             let e = Escritura { id, paso, doc, ruta, calidad, ultima, como };
             if existe { Mensaje::Existe(Box::new(e)) } else { e.escribir() }
-        });
+        };
+        if elegida { self.en_turno(ctx, tarea) } else { self.en_hilo(ctx, tarea) }
     }
 
     fn nombre_ventana(&self) -> String {
