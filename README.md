@@ -12,6 +12,7 @@
 - **Mover, girar y escalar** con imán a bordes y centros.
 - **Ajustes y efectos** con vista previa: curvas, niveles, brillo, tono, ocho desenfoques, ruido, enfocar y pixelar.
 - **Historial** completo, varias imágenes en pestañas con vista previa, pegar y arrastrar desde otros programas.
+- **Tres temas:** claro, oscuro y muy oscuro.
 - **Recupera el trabajo** sin guardar si el programa o el equipo se apagan de golpe.
 
 ## Formatos
@@ -50,6 +51,9 @@ como geometría mientras no se fijan y se vuelven a dibujar desde ella en cada c
 
 winit no admite arrastrar archivos en Wayland, así que `app/src/soltar.rs` escucha al compositor con su propia cola de
 eventos. El portapapeles lo maneja la app (`app/src/traer.rs`), porque egui no entiende archivos copiados.
+
+Los colores de cada tema están en `app/src/tema.rs` y las transiciones al pasar el mouse en `app/src/suave.rs`, que usa el
+sistema de estilos experimental de egui: al subir de versión de egui, es lo primero que hay que mirar.
 
 Las copias de recuperación van a `~/.local/state/pintwea/` y los ajustes a `~/.config/pintwea/`.
 

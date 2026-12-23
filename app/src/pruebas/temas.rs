@@ -76,6 +76,34 @@ fn el_tema_se_recuerda() {
     assert_eq!(Ajustes::de_texto("color_mas=true\n").tema, Tema::Oscuro, "los ajustes de antes no lo traen");
 }
 
+#[test]
+fn al_abrir_se_pone_el_tema_guardado() {
+    use crate::recordar::{AJUSTES, Carpetas};
+    use crate::recuperar::Plazos;
+    let d = std::env::temp_dir().join(format!("pintwea-tema-{}", std::process::id()));
+    let c = Carpetas::en(&d);
+    std::fs::create_dir_all(&c.config).unwrap();
+    std::fs::write(c.config.join(AJUSTES), "tema=claro\n").unwrap();
+    let mut t = Harness::builder().with_size(vec2(1280.0, 800.0)).wgpu().build_eframe(|cc| {
+        let mut a = App::nueva(&cc.egui_ctx, vec![]);
+        a.activar_memoria(&cc.egui_ctx, Some(c.clone()), Plazos::default());
+        a
+    });
+    t.run_steps(3);
+    assert!(!t.ctx.global_style().visuals.dark_mode);
+    // Y al elegir otro se escribe.
+    elegir(&mut t, Tema::MuyOscuro);
+    for _ in 0..200 {
+        t.step();
+        if std::fs::read_to_string(c.config.join(AJUSTES)).unwrap().contains("tema=muy_oscuro\n") {
+            drop(t);
+            return std::fs::remove_dir_all(&d).unwrap();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("el tema no se guardo");
+}
+
 /// El color de la pantalla a la izquierda del texto de un boton, donde solo hay relleno.
 fn relleno(t: &mut Harness<App>, n: &str) -> i32 {
     let r = t.get_by_label(n).rect();
