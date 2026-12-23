@@ -1,6 +1,7 @@
 //! Ventana: menus, barra de opciones, paneles, dialogos y archivos.
 use crate::ajustes;
 use crate::color::{self, Tono};
+use crate::graficas;
 use crate::herramientas::{Herramienta, Opciones};
 use crate::iconos;
 use crate::jpg::Jpg;
@@ -9,8 +10,8 @@ use crate::pestana::{Entorno, Pestana, miniatura};
 use crate::traer::{self, Fallo, Lote, Origen, Traida};
 use crate::vista::Texturas;
 use eframe::egui::{
-    self, Align, Color32, Key, KeyboardShortcut as Atajo, Layout, Modifiers, Panel, Rect, RichText, Sense, Slider,
-    Stroke, TextureHandle, TextureOptions, Ui, vec2,
+    self, Align, Align2, Color32, Key, KeyboardShortcut as Atajo, Layout, Modifiers, Panel, Rect, RichText, Sense,
+    Slider, Stroke, TextureHandle, TextureOptions, Ui, vec2,
 };
 use nucleo::filtros::Ajuste;
 use nucleo::{Bloque, Capa, Combinar, Documento, Mezcla, archivo};
@@ -134,8 +135,10 @@ const C: Modifiers = Modifiers::COMMAND;
 const CS: Modifiers = Modifiers::COMMAND.plus(Modifiers::SHIFT);
 
 /// Los que llevan Mayus van antes: el que es igual pero sin Mayus tambien aceptaria la tecla.
-const ATAJOS: [(Orden, Modifiers, Key); 34] = [
+const ATAJOS: [(Orden, Modifiers, Key); 36] = [
     (Orden::GuardarComo, CS, Key::S),
+    (Orden::Ajustar(ajustes::CURVAS), CS, Key::M),
+    (Orden::Ajustar(ajustes::NIVELES), C, Key::L),
     (Orden::Rehacer, CS, Key::Z),
     (Orden::Recortar, CS, Key::X),
     (Orden::TamanoLienzo, CS, Key::R),
@@ -186,6 +189,7 @@ pub struct App {
     pub primario: Tono,
     pub secundario: Tono,
     color: color::EstadoColor,
+    pub graficas: graficas::Estado,
     texturas: Texturas,
     miniaturas: Vec<(Capa, TextureHandle)>,
     pub dialogo: Option<Dialogo>,
@@ -226,6 +230,7 @@ impl App {
             primario: Tono::de([0, 0, 0, 255]),
             secundario: Tono::de([255; 4]),
             color: Default::default(),
+            graficas: Default::default(),
             texturas: Texturas::nuevas(ctx),
             miniaturas: vec![],
             dialogo: None,
@@ -736,6 +741,7 @@ impl App {
             Orden::Ajustar(ajuste) => {
                 self.p().soltar();
                 let base = self.p().doc.capa().clone();
+                self.graficas = graficas::Estado::abrir(ctx, &ajuste, &base, self.p().doc.seleccion.clone());
                 self.dialogo = Some(Dialogo::Ajuste { ajuste, base, pendiente: true });
             }
             Orden::ZoomMas => self.p().vista.saltar_zoom(1, None),
@@ -911,6 +917,8 @@ impl App {
                     "Tono y saturación…",
                     Orden::Ajustar(Ajuste::TonoSaturacion { tono: 0.0, saturacion: 0.0, luz: 0.0 }),
                 );
+                op(ui, "Curvas…", Orden::Ajustar(ajustes::CURVAS));
+                op(ui, "Niveles…", Orden::Ajustar(ajustes::NIVELES));
                 ui.separator();
                 op(ui, "Blanco y negro", Orden::Ajustar(Ajuste::Grises));
                 op(ui, "Sepia", Orden::Ajustar(Ajuste::Sepia));
@@ -1417,6 +1425,7 @@ impl App {
         let Some(mut d) = self.dialogo.take() else { return };
         let mut fin = Fin::Seguir;
         let ajuste = matches!(d, Dialogo::Ajuste { .. });
+        let tonos = matches!(d, Dialogo::Ajuste { ajuste: Ajuste::Curvas(_) | Ajuste::Niveles(_), .. });
         let mut contenido = |ui: &mut Ui| {
             ui.set_width(match d {
                 Dialogo::Atajos => 430.0,
@@ -1429,11 +1438,14 @@ impl App {
         };
         if ajuste {
             // Ventana suelta para poder ver la imagen mientras se mueven los controles.
-            egui::Window::new("ajuste")
-                .title_bar(false)
-                .resizable(false)
-                .default_pos([90.0, 110.0])
-                .show(ctx, contenido);
+            // Las graficas ocupan mas: empiezan sobre los paneles de la derecha.
+            let derecha = ctx.content_rect().right() - 10.0;
+            let (id, pivote, pos) = if tonos {
+                ("tonos", Align2::RIGHT_TOP, [derecha, 80.0])
+            } else {
+                ("ajuste", Align2::LEFT_TOP, [90.0, 110.0])
+            };
+            egui::Window::new(id).title_bar(false).resizable(false).pivot(pivote).default_pos(pos).show(ctx, contenido);
         } else {
             egui::Modal::new(egui::Id::unique("dialogo")).show(ctx, &mut contenido);
         }
@@ -1515,7 +1527,12 @@ impl App {
                 ui.heading(ajuste.nombre());
                 let antes = *ajuste;
                 let libre = !self.aceptando;
-                ui.add_enabled_ui(libre, |ui| ajustes::controles(ui, ajuste));
+                let graficas = &mut self.graficas;
+                ui.add_enabled_ui(libre, |ui| {
+                    if !graficas.controles(ui, ajuste) {
+                        ajustes::controles(ui, ajuste);
+                    }
+                });
                 let fin = ui.horizontal(|ui| {
                     let fin = botones(ui, "Aplicar");
                     ui.add_enabled_ui(libre, |ui| ajustes::restablecer(ui, ajuste));
@@ -1672,6 +1689,8 @@ impl App {
                             ("F11", "Pantalla completa"),
                             ("Ctrl+Mayús+N", "Capa nueva"),
                             ("Ctrl+M", "Fusionar hacia abajo"),
+                            ("Ctrl+Mayús+M", "Curvas"),
+                            ("Ctrl+L", "Niveles"),
                             ("Ctrl+Mayús+X", "Recortar a la selección"),
                         ] {
                             fila(a, b);

@@ -3,6 +3,7 @@
 mod ajustes;
 mod app;
 mod color;
+mod graficas;
 mod herramientas;
 mod iconos;
 mod jpg;

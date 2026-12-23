@@ -183,6 +183,8 @@ pub enum Glifo {
     Mezcla,
     Nombre,
     Ajuste,
+    Curvas,
+    Niveles,
     Efecto,
     Ruido { menos: bool },
 }
@@ -239,6 +241,8 @@ pub fn de_paso(nombre: &str) -> Option<Glifo> {
         "Agregar ruido" => Ruido { menos: false },
         "Reducir ruido" => Ruido { menos: true },
         "Enfocar" | "Pixelar" => Efecto,
+        "Curvas" => Curvas,
+        "Niveles" => Niveles,
         _ => return None,
     })
 }
@@ -374,6 +378,20 @@ pub fn glifo(p: &Painter, r: Rect, g: Glifo, c: Color32) {
             for (y, x) in [(5.0, 13.0), (10.0, 6.5), (15.0, 11.5)] {
                 linea(&[(2.5, y), (17.5, y)]);
                 p.circle_filled(q(x, y), 2.4 * k, c);
+            }
+        }
+        Glifo::Curvas => {
+            linea(&MARCO);
+            linea(&[(3.5, 16.5), (7.0, 15.0), (9.0, 12.0), (11.0, 8.0), (13.0, 5.0), (16.5, 3.5)]);
+        }
+        Glifo::Niveles => {
+            for (i, alto) in [3.0, 7.0, 11.0, 8.0, 5.0].into_iter().enumerate() {
+                let x = 4.0 + i as f32 * 3.0;
+                linea(&[(x, 13.0), (x, 13.0 - alto)]);
+            }
+            linea(&[(2.5, 16.5), (17.5, 16.5)]);
+            for x in [4.0, 10.0, 16.0] {
+                p.circle_filled(q(x, 16.5), 1.8 * k, c);
             }
         }
         Glifo::Ruido { menos } => {
