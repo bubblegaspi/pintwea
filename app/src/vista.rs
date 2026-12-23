@@ -23,6 +23,7 @@ type Trocito = ([usize; 2], Vec<Color32>);
 struct Trozo {
     tex: TextureHandle,
     nivel: u32,
+    lineal: bool,
     /// Un bit por bloque pendiente de subir.
     sucios: u64,
 }
@@ -200,12 +201,11 @@ impl Vista {
             Area::new((cx * TROZO) as i32, (cy * TROZO) as i32, ((cx + 1) * TROZO) as i32, ((cy + 1) * TROZO) as i32)
                 .cortar(doc.area());
         let n = 1usize << nivel;
-        let op = TextureOptions {
-            magnification: egui::TextureFilter::Nearest,
-            minification: egui::TextureFilter::Linear,
-            ..Default::default()
-        };
-        let previo = self.trozos.get(&(cx, cy)).filter(|t| t.nivel == nivel);
+        // Alejado se suaviza; de 100 % en adelante se ven los pixeles nitidos.
+        let lineal = self.zoom < 0.999;
+        let filtro = if lineal { egui::TextureFilter::Linear } else { egui::TextureFilter::Nearest };
+        let op = TextureOptions { magnification: filtro, minification: filtro, ..Default::default() };
+        let previo = self.trozos.get(&(cx, cy)).filter(|t| (t.nivel, t.lineal) == (nivel, lineal));
         let sucios = previo.map_or(u64::MAX, |t| t.sucios);
         if sucios == 0 {
             return;
@@ -252,11 +252,11 @@ impl Vista {
         match self.trozos.get_mut(&(cx, cy)) {
             Some(t) => {
                 t.tex.set(todo, op);
-                (t.nivel, t.sucios) = (nivel, 0);
+                (t.nivel, t.lineal, t.sucios) = (nivel, lineal, 0);
             }
             None => {
                 let tex = ctx.load_texture("trozo", todo, op);
-                self.trozos.insert((cx, cy), Trozo { tex, nivel, sucios: 0 });
+                self.trozos.insert((cx, cy), Trozo { tex, nivel, lineal, sucios: 0 });
             }
         }
     }
