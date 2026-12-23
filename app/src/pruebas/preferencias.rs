@@ -1,5 +1,6 @@
 //! La ventana de preferencias y lo que cambia cada una.
 use super::*;
+use crate::color::{Barras, Partes};
 use crate::configuracion::{Preferencias, Seccion};
 use crate::recordar::Ajustes;
 use crate::tema::Tema;
@@ -130,8 +131,50 @@ fn cuadricula_segun_el_zoom_y_desde_el_menu() {
 }
 
 #[test]
+fn el_panel_de_color_muestra_lo_elegido_y_todo_entra() {
+    let mut t = abrir(300, 200);
+    arrastrar(&mut t, &[(50.0, 50.0), (100.0, 50.0)]);
+    let hay = |t: &Harness<App>, n: &'static str| t.query_all_by_label(n).count() > 0;
+    for barras in Barras::TODAS {
+        for (paleta, recientes) in [(true, true), (false, true), (true, false), (false, false)] {
+            pref(&mut t).color = Partes { barras, paleta, recientes };
+            t.run_steps(4);
+            let siempre = barras != Barras::Boton;
+            assert_eq!(hay(&t, "Más"), !siempre, "{barras:?}");
+            assert_eq!(hay(&t, "Rojo"), matches!(barras, Barras::Rgb | Barras::Ambas), "{barras:?}");
+            assert_eq!(hay(&t, "Tono"), matches!(barras, Barras::Hsv | Barras::Ambas), "{barras:?}");
+            assert_eq!((hay(&t, "Opacidad del color"), hay(&t, "#")), (siempre, siempre), "{barras:?}");
+            assert_eq!((hay(&t, "Paleta"), hay(&t, "Recientes")), (paleta, recientes));
+            captura(&mut t, &format!("color-{}-{paleta}-{recientes}", barras.clave()));
+            // Lo ultimo del panel queda por encima del de capas, sin tener que desplazarse.
+            let fin = t.get_all_by_label("Capas").map(|n| n.rect().top()).fold(0.0, f32::max);
+            for n in ["Recientes", "Paleta", "Opacidad del color", "Rueda de color"] {
+                if let Some(n) = t.query_by_label(n) {
+                    // Con las seis barras y la ventana baja, los recientes piden desplazarse, como con «Más».
+                    assert!(n.rect().bottom() < fin || barras == Barras::Ambas, "{barras:?} {paleta} {recientes}");
+                }
+            }
+        }
+    }
+    // Desde la ventana, y cancelar devuelve tambien el alto del panel.
+    pref(&mut t).color = Partes::default();
+    t.state_mut().memoria.ajustes.alto_color = Some(300.0);
+    abrir_en(&mut t, Seccion::Color);
+    elegir(&mut t, "Barras de color", "Siempre RGB");
+    assert!(hay(&t, "Rojo") && !hay(&t, "Tono") && t.state().memoria.ajustes.alto_color.is_none());
+    captura(&mut t, "pref-color-elegido");
+    pulsar(&mut t, "Cancelar");
+    assert!(!hay(&t, "Rojo") && t.state().memoria.ajustes.alto_color == Some(300.0));
+}
+
+#[test]
 fn las_preferencias_se_guardan_y_lo_danado_se_ignora() {
-    let otras = Preferencias { tema: Tema::Sistema, cuadricula: false, cuadricula_desde: 2400 };
+    let otras = Preferencias {
+        tema: Tema::Sistema,
+        cuadricula: false,
+        cuadricula_desde: 2400,
+        color: Partes { barras: Barras::Hsv, paleta: false, recientes: false },
+    };
     for pref in [Preferencias::default(), otras] {
         let a = Ajustes { pref, ..Default::default() };
         assert_eq!(Ajustes::de_texto(&a.texto()), a);

@@ -1228,7 +1228,8 @@ impl App {
         let zona = egui::ScrollArea::vertical().id_salt("color").auto_shrink([false, false]);
         zona.show(ui, |ui| {
             let cuadros = self.texturas.cuadros.id();
-            color::panel(ui, &mut self.primario, &mut self.secundario, &mut self.color, cuadros);
+            let partes = self.memoria.ajustes.pref.color;
+            color::panel(ui, &mut self.primario, &mut self.secundario, &mut self.color, partes, cuadros);
         });
     }
 
@@ -1986,12 +1987,11 @@ impl eframe::App for App {
             // Cada panel deja sitio para los de abajo, por mucho que se estire.
             let alto = ui.available_height();
             // Con «Más» necesita mas sitio. Cada modo recuerda el alto que se le dio.
-            let (id, inicial) = if self.color.mas {
-                ("p-color-mas", (alto - 245.0).min(560.0))
-            } else {
-                ("p-color", (alto * 0.49).min(360.0))
-            };
-            let elegido = if self.color.mas { guardados.alto_color_mas } else { guardados.alto_color };
+            let partes = guardados.pref.color;
+            let ampliado = self.color.ampliado(partes);
+            let inicial = if ampliado { alto - 245.0 } else { alto * 0.49 }.min(partes.alto(ampliado));
+            let id = egui::Id::unique(("p-color", partes, ampliado));
+            let elegido = if ampliado { guardados.alto_color_mas } else { guardados.alto_color };
             let color = Panel::top(id).frame(vacio).default_size(elegido.unwrap_or(inicial)).resizable(true);
             let r = color.size_range(80.0..=(alto - 245.0).max(80.0)).show(ui, |ui| self.panel_color(ui));
             alto_color = r.response.rect.height();

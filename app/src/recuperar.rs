@@ -758,7 +758,7 @@ impl App {
     /// recorta y no por eso hay que olvidar los elegidos.
     pub fn medir_paneles(&mut self, ctx: &egui::Context, ancho: f32, color: f32, capas: f32) {
         let apretado = ctx.input(|i| i.pointer.any_down());
-        let mas = self.color.mas;
+        let mas = self.color.ampliado(self.memoria.ajustes.pref.color);
         let m = &mut self.memoria;
         let a = &mut m.ajustes;
         let alto_color = if mas { &mut a.alto_color_mas } else { &mut a.alto_color };

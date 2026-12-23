@@ -1,6 +1,7 @@
 //! La ventana «Preferencias». Lo que se elige se ve en el acto y se recuerda entre sesiones;
 //! «Cancelar» lo deja como estaba al abrirla.
 use crate::app::{App, Fin, Orden};
+use crate::color::{Barras, Partes};
 use crate::iconos::Glifo;
 use crate::iconos_menu::{self, Dibujo, icono};
 use crate::numero;
@@ -21,11 +22,12 @@ pub struct Preferencias {
     /// Lineas entre los pixeles, y desde que zoom (en %).
     pub cuadricula: bool,
     pub cuadricula_desde: u32,
+    pub color: Partes,
 }
 
 impl Default for Preferencias {
     fn default() -> Self {
-        Self { tema: Tema::default(), cuadricula: true, cuadricula_desde: 1000 }
+        Self { tema: Tema::default(), cuadricula: true, cuadricula_desde: 1000, color: Partes::default() }
     }
 }
 
@@ -39,6 +41,9 @@ impl Preferencias {
             ("tema", self.tema.clave().into()),
             ("cuadricula", self.cuadricula.to_string()),
             ("cuadricula_desde", self.cuadricula_desde.to_string()),
+            ("color_barras", self.color.barras.clave().into()),
+            ("color_paleta", self.color.paleta.to_string()),
+            ("color_recientes", self.color.recientes.to_string()),
         ]
     }
 
@@ -48,6 +53,11 @@ impl Preferencias {
             "tema" => self.tema = Tema::de_clave(v),
             "cuadricula" => poner(&mut self.cuadricula, v, |_| true),
             "cuadricula_desde" => poner(&mut self.cuadricula_desde, v, |n| CUADRICULA.contains(n)),
+            "color_barras" => {
+                self.color.barras = Barras::TODAS.into_iter().find(|b| b.clave() == v).unwrap_or_default();
+            }
+            "color_paleta" => poner(&mut self.color.paleta, v, |_| true),
+            "color_recientes" => poner(&mut self.color.recientes, v, |_| true),
             _ => {}
         }
     }
@@ -63,15 +73,17 @@ fn poner<T: FromStr>(a: &mut T, v: &str, sirve: impl Fn(&T) -> bool) {
 pub enum Seccion {
     Apariencia,
     Lienzo,
+    Color,
 }
 
 impl Seccion {
-    pub const TODAS: [Seccion; 2] = [Seccion::Apariencia, Seccion::Lienzo];
+    pub const TODAS: [Seccion; 3] = [Seccion::Apariencia, Seccion::Lienzo, Seccion::Color];
 
     pub fn nombre(self) -> &'static str {
         match self {
             Seccion::Apariencia => "Apariencia",
             Seccion::Lienzo => "Lienzo",
+            Seccion::Color => "Color",
         }
     }
 }
@@ -84,16 +96,18 @@ const CAMPO: f32 = 190.0;
 
 pub struct Ventana {
     antes: Preferencias,
+    altos: [Option<f32>; 2],
     pub seccion: Seccion,
 }
 
 impl Ventana {
     pub fn abrir(a: &Ajustes) -> Self {
-        Self { antes: a.pref.clone(), seccion: Seccion::Apariencia }
+        Self { antes: a.pref.clone(), altos: [a.alto_color, a.alto_color_mas], seccion: Seccion::Apariencia }
     }
 
     pub fn volver(self, a: &mut Ajustes) {
         a.pref = self.antes;
+        [a.alto_color, a.alto_color_mas] = self.altos;
     }
 
     pub fn cuerpo(&mut self, ui: &mut Ui, a: &mut Ajustes) -> Fin {
@@ -124,6 +138,7 @@ impl Ventana {
             ui.vertical(|ui| match self.seccion {
                 Seccion::Apariencia => apariencia(ui, &mut a.pref),
                 Seccion::Lienzo => lienzo(ui, &mut a.pref),
+                Seccion::Color => color(ui, a),
             });
         });
         ui.separator();
@@ -163,6 +178,19 @@ fn lienzo(ui: &mut Ui, p: &mut Preferencias) {
     ui.add_enabled_ui(p.cuadricula, |ui| {
         numero(ui, "Mostrarla desde un zoom de", &mut p.cuadricula_desde, CUADRICULA, " %");
     });
+}
+
+fn color(ui: &mut Ui, a: &mut Ajustes) {
+    let antes = a.pref.color;
+    let c = &mut a.pref.color;
+    ui.label("Lo que se muestra en el panel de color:");
+    lista(ui, "Barras de color", &mut c.barras, &Barras::TODAS.map(|b| (b, b.nombre())));
+    ui.checkbox(&mut c.paleta, "Paleta rápida");
+    ui.checkbox(&mut c.recientes, "Colores usados hace poco");
+    if *c != antes {
+        // El alto elegido a mano era para lo que se mostraba antes.
+        (a.alto_color, a.alto_color_mas) = (None, None);
+    }
 }
 
 fn fila<R>(ui: &mut Ui, etiqueta: &str, f: impl FnOnce(&mut Ui) -> R) -> R {

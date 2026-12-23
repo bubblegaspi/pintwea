@@ -222,40 +222,112 @@ fn barra(
     nuevo
 }
 
-fn barras(ui: &mut egui::Ui, t: &mut Tono, cuadros: egui::TextureId) {
+fn barras(ui: &mut egui::Ui, t: &mut Tono, cuales: Barras, cuadros: egui::TextureId) {
     ui.spacing_mut().item_spacing.y = 3.0;
     ui.spacing_mut().interact_size.y = 16.0;
     let p = t.px();
-    grupo(ui, "RGB");
-    for (i, n) in [("R", "Rojo"), ("G", "Verde"), ("B", "Azul")].into_iter().enumerate() {
-        let con = |u: f32| {
-            let mut q = p;
-            q[i] = (u * 255.0).round() as u8;
-            q
-        };
-        let f = |u| {
-            let q = con(u);
-            Color32::from_rgb(q[0], q[1], q[2])
-        };
-        if let Some(v) = barra(ui, n, p[i] as f32 / 255.0, 255.0, None, f) {
-            t.poner(con(v));
+    if cuales != Barras::Hsv {
+        grupo(ui, "RGB");
+        for (i, n) in [("R", "Rojo"), ("G", "Verde"), ("B", "Azul")].into_iter().enumerate() {
+            let con = |u: f32| {
+                let mut q = p;
+                q[i] = (u * 255.0).round() as u8;
+                q
+            };
+            let f = |u| {
+                let q = con(u);
+                Color32::from_rgb(q[0], q[1], q[2])
+            };
+            if let Some(v) = barra(ui, n, p[i] as f32 / 255.0, 255.0, None, f) {
+                t.poner(con(v));
+            }
         }
     }
     let c = *t;
-    grupo(ui, "HSV");
-    if let Some(v) = barra(ui, ("H", "Tono"), c.h, 360.0, None, |u| Tono::c32(u, 1.0, 1.0, 1.0)) {
-        t.h = v;
-    }
-    if let Some(v) = barra(ui, ("S", "Saturación"), c.s, 100.0, None, |u| Tono::c32(c.h, u, c.v, 1.0)) {
-        t.s = v;
-    }
-    if let Some(v) = barra(ui, ("V", "Brillo del color"), c.v, 100.0, None, |u| Tono::c32(c.h, c.s, u, 1.0)) {
-        t.v = v;
+    if cuales != Barras::Rgb {
+        grupo(ui, "HSV");
+        if let Some(v) = barra(ui, ("H", "Tono"), c.h, 360.0, None, |u| Tono::c32(u, 1.0, 1.0, 1.0)) {
+            t.h = v;
+        }
+        if let Some(v) = barra(ui, ("S", "Saturación"), c.s, 100.0, None, |u| Tono::c32(c.h, u, c.v, 1.0)) {
+            t.s = v;
+        }
+        if let Some(v) = barra(ui, ("V", "Brillo del color"), c.v, 100.0, None, |u| Tono::c32(c.h, c.s, u, 1.0)) {
+            t.v = v;
+        }
     }
     grupo(ui, "Opacidad");
     if let Some(v) = barra(ui, ("A", "Opacidad del color"), c.a, 255.0, Some(cuadros), |u| Tono::c32(c.h, c.s, c.v, u))
     {
         t.a = v;
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum Barras {
+    /// Salen con el boton «Mas», y siempre las dos.
+    #[default]
+    Boton,
+    Rgb,
+    Hsv,
+    Ambas,
+}
+
+impl Barras {
+    pub const TODAS: [Barras; 4] = [Barras::Boton, Barras::Rgb, Barras::Hsv, Barras::Ambas];
+
+    pub fn nombre(self) -> &'static str {
+        match self {
+            Barras::Boton => "Con el botón «Más»",
+            Barras::Rgb => "Siempre RGB",
+            Barras::Hsv => "Siempre HSV",
+            Barras::Ambas => "Siempre RGB y HSV",
+        }
+    }
+
+    pub fn clave(self) -> &'static str {
+        match self {
+            Barras::Boton => "boton",
+            Barras::Rgb => "rgb",
+            Barras::Hsv => "hsv",
+            Barras::Ambas => "ambas",
+        }
+    }
+}
+
+/// Lo que se muestra en el panel, segun las preferencias.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Partes {
+    pub barras: Barras,
+    pub paleta: bool,
+    pub recientes: bool,
+}
+
+impl Default for Partes {
+    fn default() -> Self {
+        Self { barras: Barras::Boton, paleta: true, recientes: true }
+    }
+}
+
+impl Partes {
+    /// Lo que ocupa cada grupo de tres barras con su titulo.
+    const GRUPO: f32 = 76.0;
+
+    fn grupos(self) -> f32 {
+        if matches!(self.barras, Barras::Rgb | Barras::Hsv) { 1.0 } else { 2.0 }
+    }
+
+    /// Alto de lo que va debajo de la rueda.
+    fn debajo(self, ampliado: bool, celda: f32) -> f32 {
+        let muestras = if self.paleta { 4.0 * celda } else { 0.0 } + if self.recientes { celda + 20.0 } else { 0.0 };
+        28.0 + muestras + if ampliado { 70.0 + Self::GRUPO * self.grupos() } else { 0.0 }
+    }
+
+    /// Alto con el que empieza el panel, si cabe.
+    pub fn alto(self, ampliado: bool) -> f32 {
+        // Con todo a la vista y la columna de siempre.
+        let falta = Self::default().debajo(ampliado, 18.0) - self.debajo(ampliado, 18.0);
+        if ampliado { 560.0 - falta } else { 360.0 - falta }
     }
 }
 
@@ -271,6 +343,11 @@ pub struct EstadoColor {
 }
 
 impl EstadoColor {
+    /// Se ven las barras y el codigo.
+    pub fn ampliado(&self, v: Partes) -> bool {
+        self.mas || v.barras != Barras::Boton
+    }
+
     pub fn usar(&mut self, c: Px) {
         self.recientes.retain(|r| *r != c);
         self.recientes.insert(0, c);
@@ -353,10 +430,10 @@ fn codigo(ui: &mut egui::Ui, t: &mut Tono, e: &mut EstadoColor) {
     });
 }
 
-pub fn panel(ui: &mut egui::Ui, a: &mut Tono, b: &mut Tono, e: &mut EstadoColor, cuadros: egui::TextureId) {
+pub fn panel(ui: &mut egui::Ui, a: &mut Tono, b: &mut Tono, e: &mut EstadoColor, v: Partes, cuadros: egui::TextureId) {
     let ancho = ui.available_width();
     // La rueda se achica si hace falta para que la paleta y los recientes entren sin desplazarse.
-    let debajo = 5.0 * celda_de(ancho) + if e.mas { 270.0 } else { 48.0 };
+    let debajo = v.debajo(e.ampliado(v), celda_de(ancho));
     let lado = (ancho - COLUMNA - 6.0).min(ui.clip_rect().height() - debajo).clamp(110.0, 240.0);
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
@@ -364,6 +441,9 @@ pub fn panel(ui: &mut egui::Ui, a: &mut Tono, b: &mut Tono, e: &mut EstadoColor,
             par(ui, a, b, e, cuadros);
             let cual = if e.secundario { "Secundario" } else { "Primario" };
             ui.vertical_centered(|ui| ui.label(egui::RichText::new(cual).size(11.0).weak()));
+            if v.barras != Barras::Boton {
+                return;
+            }
             ui.add_space(4.0);
             let (texto, ayuda) = if e.mas {
                 ("Menos", "Ocultar las barras de color")
@@ -378,20 +458,23 @@ pub fn panel(ui: &mut egui::Ui, a: &mut Tono, b: &mut Tono, e: &mut EstadoColor,
         let t = if e.secundario { &mut *b } else { &mut *a };
         if e.cuadro { cuadro(ui, lado, t) } else { rueda(ui, lado, t) }
     });
-    if e.mas {
+    if e.ampliado(v) {
         let t = if e.secundario { &mut *b } else { &mut *a };
         ui.scope(|ui| {
             // Para que la barra de desplazamiento no tape los numeros.
             ui.set_max_width(ui.available_width() - 8.0);
             codigo(ui, t, e);
-            barras(ui, t, cuadros);
+            barras(ui, t, v.barras, cuadros);
         });
         ui.add_space(4.0);
     }
     ui.add_space(3.0);
-    let colores: Vec<Px> = PALETA.iter().map(|c| [(c >> 16) as u8, (c >> 8) as u8, *c as u8, 255]).collect();
-    let mut elegido = muestrario(ui, "Paleta", &colores, cuadros);
-    if !e.recientes.is_empty() {
+    let mut elegido = None;
+    if v.paleta {
+        let colores: Vec<Px> = PALETA.iter().map(|c| [(c >> 16) as u8, (c >> 8) as u8, *c as u8, 255]).collect();
+        elegido = muestrario(ui, "Paleta", &colores, cuadros);
+    }
+    if v.recientes && !e.recientes.is_empty() {
         grupo(ui, "Usados hace poco");
         elegido = elegido.or(muestrario(ui, "Recientes", &e.recientes, cuadros));
     }
