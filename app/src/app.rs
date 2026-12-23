@@ -478,12 +478,9 @@ impl App {
                 let base = self.p().doc.capa().clone();
                 self.dialogo = Some(Dialogo::Ajuste { ajuste, base, pendiente: true });
             }
-            Orden::ZoomMas => self.p().vista.acercar(1.25, None),
-            Orden::ZoomMenos => self.p().vista.acercar(0.8, None),
-            Orden::ZoomReal => {
-                let z = self.p().vista.zoom;
-                self.p().vista.acercar(1.0 / z, None);
-            }
+            Orden::ZoomMas => self.p().vista.saltar_zoom(1, None),
+            Orden::ZoomMenos => self.p().vista.saltar_zoom(-1, None),
+            Orden::ZoomReal => self.p().vista.poner_zoom(1.0, None),
             Orden::ZoomAjustar => self.p().vista.ajustar = true,
             Orden::Atajos => self.dialogo = Some(Dialogo::Atajos),
         }
@@ -1065,7 +1062,7 @@ impl App {
                 let mut z = p.vista.zoom * 100.0;
                 let s = Slider::new(&mut z, 2.0..=6400.0).logarithmic(true).fixed_decimals(0).suffix(" %");
                 if ui.add(s).accessible_name("Zoom").changed() {
-                    p.vista.acercar(z / 100.0 / p.vista.zoom, None);
+                    p.vista.poner_zoom(z / 100.0, None);
                 }
                 if ui.button("Ajustar").clicked() {
                     p.vista.ajustar = true;

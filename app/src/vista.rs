@@ -12,6 +12,10 @@ const BT: usize = 8;
 const TROZO: usize = BT * LADO;
 pub const ZOOM_MIN: f32 = 0.02;
 pub const ZOOM_MAX: f32 = 64.0;
+const NIVELES: [f32; 25] = [
+    0.02, 0.03, 0.05, 0.08, 0.12, 0.17, 0.25, 0.33, 0.5, 0.67, 0.8, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 12.0, 16.0,
+    24.0, 32.0, 48.0, 64.0,
+];
 
 /// Tamano y pixeles.
 type Trocito = ([usize; 2], Vec<Color32>);
@@ -69,13 +73,41 @@ impl Vista {
         [(p.x - o.x) / e, (p.y - o.y) / e]
     }
 
+    /// Como `a_imagen`, pero sin el redondeo a pixel con el que se dibuja.
+    #[cfg(test)]
+    pub fn a_imagen_exacto(&self, p: Pos2) -> [f32; 2] {
+        let d = (p - self.rect.center()) / self.escala();
+        [self.centro[0] + d.x, self.centro[1] + d.y]
+    }
+
     /// Cambia el zoom dejando quieto el punto `fijo` de la pantalla.
     pub fn acercar(&mut self, factor: f32, fijo: Option<Pos2>) {
-        let fijo = fijo.unwrap_or(self.rect.center());
-        let p = self.a_imagen(fijo);
-        self.zoom = (self.zoom * factor).clamp(ZOOM_MIN, ZOOM_MAX);
-        let d = (fijo - self.rect.center()) / self.escala();
-        self.centro = [p[0] - d.x, p[1] - d.y];
+        self.poner_zoom(self.zoom * factor, fijo);
+    }
+
+    pub fn poner_zoom(&mut self, zoom: f32, fijo: Option<Pos2>) {
+        // Se calcula con el centro exacto, no con la posicion redondeada a pixel que se dibuja:
+        // si no, cada paso corre la imagen un poquito.
+        let d = fijo.unwrap_or(self.rect.center()) - self.rect.center();
+        let antes = self.escala();
+        self.zoom = zoom.clamp(ZOOM_MIN, ZOOM_MAX);
+        let k = 1.0 / antes - 1.0 / self.escala();
+        self.centro = [self.centro[0] + d.x * k, self.centro[1] + d.y * k];
+    }
+
+    /// Pasa al nivel de zoom siguiente (`pasos` > 0) o anterior. A partir de 100 % son enteros,
+    /// para que todos los pixeles se vean del mismo tamano.
+    pub fn saltar_zoom(&mut self, pasos: i32, fijo: Option<Pos2>) {
+        let mut z = self.zoom;
+        for _ in 0..pasos.abs() {
+            let otro = if pasos > 0 {
+                NIVELES.iter().find(|&&n| n > z * 1.001)
+            } else {
+                NIVELES.iter().rev().find(|&&n| n < z * 0.999)
+            };
+            z = *otro.unwrap_or(&z);
+        }
+        self.poner_zoom(z, fijo);
     }
 
     pub fn desplazar(&mut self, d: egui::Vec2) {
@@ -92,7 +124,12 @@ impl Vista {
             self.zoom = k.clamp(ZOOM_MIN, 1.0);
             self.centro = [w / 2.0, h / 2.0];
         }
-        self.centro = [self.centro[0].clamp(0.0, w), self.centro[1].clamp(0.0, h)];
+        // Se puede mover con libertad mientras quede un trozo de imagen a la vista.
+        let limite = |c: f32, total: f32, hueco: f32| {
+            let m = ((hueco / 2.0 - 40.0) / self.escala()).max(0.0);
+            c.clamp(-m, total + m)
+        };
+        self.centro = [limite(self.centro[0], w, rect.width()), limite(self.centro[1], h, rect.height())];
     }
 
     fn sincronizar(&mut self, doc: &Documento) {

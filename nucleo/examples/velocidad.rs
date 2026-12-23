@@ -80,10 +80,19 @@ fn main() {
     let mut chico = Documento::nuevo(1280, 720, Some([255; 4]));
     let mut f = Flotante::pegar(&chico, 790, 493, pix[..790 * 493].to_vec(), 100, 100);
     f.escala = [0.9, 0.9];
-    medir("escalar 790x493: pixeles", 50, || { f.escala[0] -= 0.005; f.dibujar_pixeles(&mut chico); });
-    medir("escalar 790x493: pixeles y seleccion", 50, || { f.escala[0] += 0.005; f.dibujar(&mut chico); });
+    medir("escalar 790x493: pixeles", 50, || {
+        f.escala[0] -= 0.005;
+        f.dibujar_pixeles(&mut chico);
+    });
+    medir("escalar 790x493: pixeles y seleccion", 50, || {
+        f.escala[0] += 0.005;
+        f.dibujar(&mut chico);
+    });
     f.escala = [0.2, 0.2];
-    medir("reducir 790x493 a la quinta parte", 50, || { f.escala[0] += 0.001; f.dibujar(&mut chico); });
+    medir("reducir 790x493 a la quinta parte", 50, || {
+        f.escala[0] += 0.001;
+        f.dibujar(&mut chico);
+    });
     let mut hist = Historial::nuevo("a", &d);
     medir("anotar en el historial", 50, || hist.registrar("b", &d));
 }

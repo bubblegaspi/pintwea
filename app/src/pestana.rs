@@ -2,7 +2,8 @@
 use crate::herramientas::{Accion, Agarre, Herramienta, Opciones, UltimaVarita};
 use crate::vista::{Texturas, Vista};
 use eframe::egui::{
-    self, Color32, CursorIcon, Event, Key, Modifiers, PointerButton, Pos2, Rect, Sense, Shape, Stroke, vec2,
+    self, Color32, CursorIcon, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, Rect, Sense, Shape, Stroke,
+    vec2,
 };
 use nucleo::figuras::{self, Degradado, Forma};
 use nucleo::flotante::Flotante;
@@ -24,6 +25,7 @@ pub struct Pestana {
     /// Estado en el que ya se intento levantar algo para transformar.
     intento: Option<(u64, usize)>,
     pub cursor: Option<[f32; 2]>,
+    pasos_rueda: f32,
     caja: Option<(Arc<Mascara>, Option<Area>)>,
 }
 
@@ -60,6 +62,7 @@ impl Pestana {
             varita: None,
             intento: None,
             cursor: None,
+            pasos_rueda: 0.0,
             caja: None,
         }
     }
@@ -182,22 +185,10 @@ impl Pestana {
 
     fn entrada(&mut self, ui: &egui::Ui, resp: &egui::Response, ent: &Entorno, sal: &mut Salida) {
         let encima = resp.contains_pointer();
-        let (eventos, mods, espacio, desliza, zoom, puntero) = ui.input(|i| {
-            (
-                i.events.clone(),
-                i.modifiers,
-                i.key_down(Key::Space),
-                i.smooth_scroll_delta(),
-                i.zoom_delta(),
-                i.pointer.latest_pos(),
-            )
-        });
+        let (eventos, mods, espacio, puntero) =
+            ui.input(|i| (i.events.clone(), i.modifiers, i.key_down(Key::Space), i.pointer.latest_pos()));
         if encima {
-            if zoom != 1.0 {
-                self.vista.acercar(zoom, puntero);
-            } else if desliza != egui::Vec2::ZERO {
-                self.vista.desplazar(desliza);
-            }
+            self.rueda(&eventos, puntero);
         }
         let mut anterior = puntero.map(|p| p - ui.input(|i| i.pointer.delta()));
         // El mouse puede mandar muchos eventos por cuadro. Un trazo los necesita todos;
@@ -239,6 +230,32 @@ impl Pestana {
         self.cursor = puntero.filter(|_| encima).map(|p| self.vista.a_imagen(p));
         if ent.herramienta == Herramienta::Mover && self.accion.is_none() && !ui.ctx().egui_wants_keyboard_input() {
             self.flechas(ui);
+        }
+    }
+
+    /// Rueda y gestos directos, sin la inercia de egui: la vista se mueve solo cuando se gira la rueda.
+    fn rueda(&mut self, eventos: &[Event], puntero: Option<Pos2>) {
+        for e in eventos {
+            match *e {
+                Event::Zoom(f) => self.vista.acercar(f, puntero),
+                Event::MouseWheel { unit, delta, modifiers, .. } if modifiers.command => {
+                    if unit == MouseWheelUnit::Point {
+                        // Panel tactil: continuo.
+                        self.vista.acercar((delta.y / 200.0).exp(), puntero);
+                    } else {
+                        // Hay ruedas que mandan fracciones de paso.
+                        self.pasos_rueda += delta.y;
+                        let n = self.pasos_rueda.trunc();
+                        self.pasos_rueda -= n;
+                        self.vista.saltar_zoom(n as i32, puntero);
+                    }
+                }
+                Event::MouseWheel { unit, delta, modifiers, .. } => {
+                    let d = if unit == MouseWheelUnit::Point { delta } else { delta * 60.0 };
+                    self.vista.desplazar(if modifiers.shift && d.x == 0.0 { vec2(d.y, 0.0) } else { d });
+                }
+                _ => {}
+            }
         }
     }
 
