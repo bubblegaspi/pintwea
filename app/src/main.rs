@@ -4,6 +4,7 @@ mod ajustes;
 mod app;
 mod clonar;
 mod color;
+mod elegir;
 mod graficas;
 mod herramientas;
 mod iconos;
@@ -46,6 +47,7 @@ fn main() -> eframe::Result {
         Box::new(|cc| {
             let mut app = app::App::nueva(&cc.egui_ctx, rutas);
             app.aceptar_soltados(cc);
+            app.nombrar_ventana(cc);
             Ok(Box::new(app))
         }),
     )

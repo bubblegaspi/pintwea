@@ -1,6 +1,7 @@
 //! Ventana: menus, barra de opciones, paneles, dialogos y archivos.
 use crate::ajustes;
 use crate::color::{self, Tono};
+use crate::elegir;
 use crate::graficas;
 use crate::herramientas::{Herramienta, Opciones};
 use crate::iconos;
@@ -25,6 +26,30 @@ use std::time::{Duration, Instant};
 
 pub(crate) const ACENTO: Color32 = Color32::from_rgb(0, 103, 192);
 /// Resultados que llegan de los hilos de archivos, para no congelar la ventana.
+/// Todo lo que hace falta para guardar una imagen desde un hilo.
+pub struct Escritura {
+    pub id: u64,
+    pub paso: u64,
+    pub doc: Documento,
+    pub ruta: PathBuf,
+    /// La que ya se eligio para esta imagen, y la ultima que se uso en cualquiera.
+    pub calidad: Option<u8>,
+    pub ultima: u8,
+    pub como: bool,
+}
+
+impl Escritura {
+    fn escribir(self) -> Mensaje {
+        let Self { id, paso, doc, ruta, calidad, ultima, como } = self;
+        // La primera vez que se guarda un JPG se pregunta la calidad.
+        if archivo::es_jpg(&ruta) && (como || calidad.is_none()) {
+            return Mensaje::Jpg(Box::new(Jpg::nuevo(id, paso, doc, ruta, calidad.unwrap_or(ultima))));
+        }
+        let r = archivo::guardar_con(&doc, &ruta, calidad.unwrap_or(ultima));
+        Mensaje::Guardada { id, paso, ruta, calidad, r }
+    }
+}
+
 enum Mensaje {
     Abierta(PathBuf, Result<Documento, String>),
     Guardada {
@@ -34,6 +59,8 @@ enum Mensaje {
         calidad: Option<u8>,
         r: Result<(), String>,
     },
+    /// Al poner la extension resulta que ya hay un archivo asi.
+    Existe(Box<Escritura>),
     /// Falta elegir la calidad.
     Jpg(Box<Jpg>),
     SinGuardar,
@@ -78,6 +105,7 @@ pub enum Dialogo {
         fondo_opaco: bool,
     },
     Jpg(Box<Jpg>),
+    Reemplazar(Box<Escritura>),
     Cerrar(u64),
     Salir,
     /// No se pudo «accion» (abrir, pegar, guardar) una o varias cosas.
@@ -211,6 +239,8 @@ pub struct App {
     encima: bool,
     #[cfg(target_os = "linux")]
     escucha: Option<crate::soltar::Escucha>,
+    #[cfg(target_os = "linux")]
+    ventana: Option<elegir::ventana::Ventana>,
     aviso: Option<(String, Instant)>,
     tx: Sender<Mensaje>,
     rx: Receiver<Mensaje>,
@@ -250,6 +280,8 @@ impl App {
             encima: false,
             #[cfg(target_os = "linux")]
             escucha: None,
+            #[cfg(target_os = "linux")]
+            ventana: None,
             aviso: None,
             tx,
             rx,
@@ -319,19 +351,14 @@ impl App {
     }
 
     fn dialogo_abrir(&mut self, ctx: &egui::Context, pegar: bool) {
-        self.en_hilo(ctx, move || {
-            let d = rfd::FileDialog::new()
-                .set_title("Abrir imagen")
-                .add_filter("Imágenes", &archivo::EXTENSIONES)
-                .add_filter("Todos los archivos", &["*"]);
-            match d.pick_file() {
-                Some(r) if pegar => Mensaje::Pegar(traer::leer_todas(vec![Origen::Archivo(r)])),
-                Some(r) => {
-                    let d = archivo::abrir(&r);
-                    Mensaje::Abierta(r, d)
-                }
-                None => Mensaje::SinGuardar,
+        let padre = self.nombre_ventana();
+        self.en_hilo(ctx, move || match elegir::abrir(&padre) {
+            Some(r) if pegar => Mensaje::Pegar(traer::leer_todas(vec![Origen::Archivo(r)])),
+            Some(r) => {
+                let d = archivo::abrir(&r);
+                Mensaje::Abierta(r, d)
             }
+            None => Mensaje::SinGuardar,
         });
     }
 
@@ -348,49 +375,52 @@ impl App {
             p.ruta.clone().filter(|r| !como && archivo::se_guarda(r) && (!con_capas || archivo::guarda_capas(r)));
         let base = Path::new(&p.nombre).file_stem().unwrap_or_default().to_string_lossy().into_owned();
         let carpeta = p.ruta.as_ref().and_then(|r| r.parent()).map(Path::to_owned);
+        // Se propone el formato que ya tiene o, si no sirve, el ultimo que se uso.
+        let extension = p.ruta.as_ref().and_then(|r| r.extension()).unwrap_or_default().to_string_lossy();
+        let propio = elegir::tipo_de(&extension)
+            .filter(|_| !con_capas || p.ruta.as_ref().is_some_and(|r| archivo::guarda_capas(r)));
+        let a = &self.memoria.ajustes;
+        let (ultimo, normal) = if con_capas { (&a.formato_capas, "ora") } else { (&a.formato, "png") };
+        let tipo =
+            propio.or_else(|| elegir::tipo_de(ultimo.as_ref()?)).or_else(|| elegir::tipo_de(normal)).unwrap_or(0);
         if directa.is_none() && con_capas && !como {
-            self.avisar("La imagen tiene capas: .ora las conserva, los demás formatos las juntan");
+            self.avisar("La imagen tiene capas: OpenRaster (.ora) las conserva, los demás formatos las juntan");
         }
+        let padre = self.nombre_ventana();
         self.en_hilo(ctx, move || {
-            let ruta = directa.or_else(|| {
-                let ext = if con_capas { "ora" } else { "png" };
-                let mut d = rfd::FileDialog::new().set_title("Guardar imagen").set_file_name(format!("{base}.{ext}"));
-                let filtros: [(&str, &[&str]); 10] = [
-                    ("PNG", &["png"]),
-                    ("OpenRaster, con capas", &["ora"]),
-                    ("JPG", &["jpg", "jpeg"]),
-                    ("WebP sin pérdida", &["webp"]),
-                    ("BMP", &["bmp"]),
-                    ("GIF", &["gif"]),
-                    ("TIFF", &["tif", "tiff"]),
-                    ("TGA", &["tga"]),
-                    ("QOI", &["qoi"]),
-                    ("Icono ICO, hasta 256 × 256", &["ico"]),
-                ];
-                for (n, e) in filtros {
-                    d = d.add_filter(n, e);
+            let (ruta, existe) = match directa {
+                Some(r) => (r, false),
+                None => {
+                    let Some((elegida, tipo)) = elegir::guardar(&padre, &base, carpeta.as_deref(), tipo) else {
+                        return Mensaje::SinGuardar;
+                    };
+                    let r = elegir::con_extension(&elegida, tipo);
+                    // El selector solo pregunto por el nombre que se escribio.
+                    let existe = r != elegida && r.exists();
+                    (r, existe)
                 }
-                if let Some(c) = carpeta {
-                    d = d.set_directory(c);
-                }
-                d.save_file()
-            });
-            let Some(mut ruta) = ruta else { return Mensaje::SinGuardar };
-            if ruta.extension().is_none() {
-                ruta.set_extension(if con_capas { "ora" } else { "png" });
-                if ruta.exists() {
-                    // El dialogo solo pregunto por el nombre sin extension.
-                    let r = Err("Ya existe. Escribe el nombre con su extensión para reemplazarlo.".into());
-                    return Mensaje::Guardada { id, paso, ruta, calidad, r };
-                }
-            }
-            // La primera vez que se guarda un JPG se pregunta la calidad.
-            if archivo::es_jpg(&ruta) && (como || calidad.is_none()) {
-                return Mensaje::Jpg(Box::new(Jpg::nuevo(id, paso, doc, ruta, calidad.unwrap_or(ultima))));
-            }
-            let r = archivo::guardar_con(&doc, &ruta, calidad.unwrap_or(ultima));
-            Mensaje::Guardada { id, paso, ruta, calidad, r }
+            };
+            let e = Escritura { id, paso, doc, ruta, calidad, ultima, como };
+            if existe { Mensaje::Existe(Box::new(e)) } else { e.escribir() }
         });
+    }
+
+    fn nombre_ventana(&self) -> String {
+        #[cfg(target_os = "linux")]
+        if let Some(v) = &self.ventana {
+            return v.nombre.clone();
+        }
+        String::new()
+    }
+
+    /// Para que los selectores de archivo se abran encima de esta ventana.
+    pub fn nombrar_ventana(&mut self, cc: &eframe::CreationContext<'_>) {
+        #[cfg(target_os = "linux")]
+        {
+            self.ventana = elegir::ventana::nombrar(cc);
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = cc;
     }
 
     fn recibir(&mut self) {
@@ -438,7 +468,8 @@ impl App {
                     self.fallar("pegar", l.fallos);
                 }
                 Mensaje::Jpg(j) if self.dialogo.is_none() => self.dialogo = Some(Dialogo::Jpg(j)),
-                Mensaje::Jpg(_) => {
+                Mensaje::Existe(e) if self.dialogo.is_none() => self.dialogo = Some(Dialogo::Reemplazar(e)),
+                Mensaje::Jpg(_) | Mensaje::Existe(_) => {
                     self.cerrar_al_guardar = None;
                     self.avisar("No se guardó: cierra primero la ventana que tienes abierta");
                 }
@@ -447,6 +478,12 @@ impl App {
                     self.anotar_reciente(&ruta);
                     if let Some(p) = self.pestanas.iter_mut().find(|p| p.id == id) {
                         p.hist.marcar_guardado(paso);
+                        // Solo cuenta el formato que se eligio, no volver a guardar una abierta.
+                        if p.ruta.as_ref() != Some(&ruta) {
+                            let formato = ruta.extension().map(|e| e.to_string_lossy().to_lowercase());
+                            let a = &mut self.memoria.ajustes;
+                            *(if p.doc.capas.len() > 1 { &mut a.formato_capas } else { &mut a.formato }) = formato;
+                        }
                         p.nombre = nombre_de(&ruta);
                         p.ruta = Some(ruta);
                         p.calidad = calidad;
@@ -1494,6 +1531,9 @@ impl App {
         }
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             fin = Fin::Cancelar;
+            if let Dialogo::Reemplazar(_) = d {
+                self.cerrar_al_guardar = None;
+            }
         }
         if matches!((&d, &fin), (Dialogo::Jpg(_), Fin::Cancelar)) {
             self.cerrar_al_guardar = None;
@@ -1691,6 +1731,27 @@ impl App {
                 }
                 botones(ui, "Salir sin guardar")
             }
+            Dialogo::Reemplazar(e) => {
+                let nombre = nombre_de(&e.ruta);
+                ui.heading("Ya hay un archivo con ese nombre");
+                ui.label(format!("¿Reemplazar «{}»? Lo que tenía se pierde.", corto(&nombre)));
+                let mut fin = Fin::Seguir;
+                ui.horizontal(|ui| {
+                    if ui.button("Reemplazar").clicked() {
+                        fin = Fin::Aceptar;
+                    }
+                    if ui.button("Elegir otro nombre").clicked() {
+                        self.actual = self.pestanas.iter().position(|p| p.id == e.id).unwrap_or(self.actual);
+                        self.guardar(ui.ctx(), true);
+                        fin = Fin::Cancelar;
+                    }
+                    if ui.button("Cancelar").clicked() {
+                        self.cerrar_al_guardar = None;
+                        fin = Fin::Cancelar;
+                    }
+                });
+                fin
+            }
             Dialogo::Error { accion, fallos } => {
                 ui.heading(titulo_fallo(accion, fallos));
                 if let [f] = &fallos[..] {
@@ -1787,6 +1848,7 @@ impl App {
                     Mensaje::Guardada { id, paso, ruta, calidad: Some(calidad), r }
                 });
             }
+            Dialogo::Reemplazar(e) => self.en_hilo(ctx, move || e.escribir()),
             Dialogo::Cerrar(id) => self.cerrar(id),
             Dialogo::Salir => {
                 self.salir = true;
@@ -1807,7 +1869,10 @@ impl eframe::App for App {
     fn on_exit(&mut self) {
         self.terminar_memoria();
         #[cfg(target_os = "linux")]
-        drop(self.escucha.take());
+        {
+            drop(self.escucha.take());
+            drop(self.ventana.take());
+        }
     }
 
     fn output_hook(&mut self, _: &egui::Context, salida: &mut egui::FullOutput) {

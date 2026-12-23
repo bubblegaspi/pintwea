@@ -53,6 +53,9 @@ pub struct Ajustes {
     pub alto_color_mas: Option<f32>,
     pub alto_capas: Option<f32>,
     pub color_mas: bool,
+    /// Extension con la que se guardo la ultima imagen de una capa, y la ultima de varias.
+    pub formato: Option<String>,
+    pub formato_capas: Option<String>,
 }
 
 impl Ajustes {
@@ -66,6 +69,8 @@ impl Ajustes {
         linea("ventana", self.ventana.map(|[w, h]| format!("{w}x{h}")));
         linea("maximizada", Some(self.maximizada.to_string()));
         linea("color_mas", Some(self.color_mas.to_string()));
+        linea("formato", self.formato.clone());
+        linea("formato_capas", self.formato_capas.clone());
         for (k, v) in [
             ("ancho_paneles", self.ancho_paneles),
             ("alto_color", self.alto_color),
@@ -85,6 +90,8 @@ impl Ajustes {
                 "ventana" => a.ventana = v.split_once('x').and_then(|(w, h)| Some([medida(w)?, medida(h)?])),
                 "maximizada" => a.maximizada = v == "true",
                 "color_mas" => a.color_mas = v == "true",
+                "formato" => a.formato = Some(v.into()),
+                "formato_capas" => a.formato_capas = Some(v.into()),
                 "ancho_paneles" => a.ancho_paneles = medida(v),
                 "alto_color" => a.alto_color = medida(v),
                 "alto_color_mas" => a.alto_color_mas = medida(v),
