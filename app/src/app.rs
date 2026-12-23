@@ -9,8 +9,10 @@ use eframe::egui::{
     Slider, Stroke, TextureHandle, TextureOptions, Ui, vec2,
 };
 use nucleo::filtros::Ajuste;
-use nucleo::{Capa, Combinar, Documento, Mezcla, archivo};
+use nucleo::{Bloque, Capa, Combinar, Documento, Mezcla, archivo};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -20,9 +22,19 @@ const EXTENSIONES: [&str; 7] = ["png", "jpg", "jpeg", "ora", "webp", "bmp", "gif
 /// Resultados que llegan de los hilos de archivos, para no congelar la ventana.
 enum Mensaje {
     Abierta(PathBuf, Result<Documento, String>),
-    Guardada { id: u64, paso: u64, ruta: PathBuf, r: Result<(), String> },
+    Guardada {
+        id: u64,
+        paso: u64,
+        ruta: PathBuf,
+        r: Result<(), String>,
+    },
     SinGuardar,
     PegarArchivo(Result<Documento, String>),
+    /// Vista previa lista; `None` si se cancelo.
+    Ajustado {
+        numero: u64,
+        bloques: Option<Vec<Arc<Bloque>>>,
+    },
 }
 
 pub enum Dialogo {
@@ -121,6 +133,12 @@ const ATAJOS: [(Orden, Modifiers, Key); 33] = [
     (Orden::Atajos, Modifiers::NONE, Key::F1),
 ];
 
+/// Ajuste que se esta calculando en otro hilo.
+struct Calculo {
+    numero: u64,
+    cancelar: Arc<AtomicBool>,
+}
+
 pub struct App {
     pub pestanas: Vec<Pestana>,
     pub actual: usize,
@@ -135,6 +153,10 @@ pub struct App {
     pub dialogo: Option<Dialogo>,
     renombrando: Option<(usize, String)>,
     capa_arrastrada: Option<usize>,
+    calculo: Option<Calculo>,
+    calculos: u64,
+    /// Se pulso «Aplicar» antes de que terminara el calculo.
+    aceptando: bool,
     aviso: Option<(String, Instant)>,
     tx: Sender<Mensaje>,
     rx: Receiver<Mensaje>,
@@ -163,6 +185,9 @@ impl App {
             dialogo: None,
             renombrando: None,
             capa_arrastrada: None,
+            calculo: None,
+            calculos: 0,
+            aceptando: false,
             aviso: None,
             tx,
             rx,
@@ -291,8 +316,17 @@ impl App {
 
     fn recibir(&mut self) {
         while let Ok(m) = self.rx.try_recv() {
+            if let Mensaje::Ajustado { numero, bloques } = m {
+                if self.calculo.take_if(|c| c.numero == numero).is_some()
+                    && let Some(b) = bloques
+                {
+                    self.p().doc.capa_mut().bloques = b;
+                }
+                continue;
+            }
             self.esperando -= 1;
             match m {
+                Mensaje::Ajustado { .. } => unreachable!(),
                 Mensaje::Abierta(ruta, Ok(doc)) => {
                     let nombre = nombre_de(&ruta);
                     self.agregar(nombre, Some(ruta), doc);
@@ -324,6 +358,47 @@ impl App {
                 Mensaje::SinGuardar => self.cerrar_al_guardar = None,
             }
         }
+    }
+
+    /// Deja de calcular la vista previa; si algo llega tarde se ignora.
+    fn olvidar_calculo(&mut self) {
+        if let Some(c) = self.calculo.take() {
+            c.cancelar.store(true, Relaxed);
+        }
+        self.aceptando = false;
+    }
+
+    /// Lanza el calculo pendiente del dialogo de ajuste, de a uno por vez.
+    fn calcular_ajuste(&mut self, ctx: &egui::Context, d: &mut Dialogo) {
+        let Dialogo::Ajuste { ajuste, base, pendiente } = d else { return };
+        if !*pendiente {
+            return;
+        }
+        if let Some(c) = &self.calculo {
+            // Mientras se arrastra se dejan ver los pasos intermedios; al soltar, el viejo ya no sirve.
+            if !ctx.input(|i| i.pointer.any_down()) {
+                c.cancelar.store(true, Relaxed);
+            }
+            return;
+        }
+        *pendiente = false;
+        self.calculos += 1;
+        let (numero, cancelar) = (self.calculos, Arc::new(AtomicBool::new(false)));
+        self.calculo = Some(Calculo { numero, cancelar: cancelar.clone() });
+        let (ajuste, base, sel) = (*ajuste, base.clone(), self.p().doc.seleccion.clone());
+        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let mut c = base.clone();
+            ajuste.aplicar_cancelable(&mut c, &base, sel.as_deref(), &cancelar);
+            let bloques = (!cancelar.load(Relaxed)).then_some(c.bloques);
+            _ = tx.send(Mensaje::Ajustado { numero, bloques });
+            ctx.request_repaint();
+        });
+    }
+
+    #[cfg(test)]
+    pub fn calculando(&self) -> bool {
+        self.calculo.is_some() || matches!(self.dialogo, Some(Dialogo::Ajuste { pendiente: true, .. }))
     }
 
     fn cerrar(&mut self, id: u64) {
@@ -1159,9 +1234,18 @@ impl App {
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             fin = Fin::Cancelar;
         }
+        self.calcular_ajuste(ctx, &mut d);
+        if let Dialogo::Ajuste { pendiente, .. } = &d {
+            let listo = !*pendiente && self.calculo.is_none();
+            self.aceptando |= matches!(fin, Fin::Aceptar);
+            if !matches!(fin, Fin::Cancelar) {
+                fin = if self.aceptando && listo { Fin::Aceptar } else { Fin::Seguir };
+            }
+        }
         match fin {
             Fin::Seguir => self.dialogo = Some(d),
             Fin::Cancelar => {
+                self.olvidar_calculo();
                 if let Dialogo::Ajuste { base, .. } = d {
                     self.p().doc.capa_mut().bloques = base.bloques;
                 }
@@ -1230,7 +1314,7 @@ impl App {
                 ui.add(Slider::new(radio, 1.0..=100.0).suffix(" px").text("Radio"));
                 botones(ui, "Aplicar")
             }
-            Dialogo::Ajuste { ajuste, base, pendiente } => {
+            Dialogo::Ajuste { ajuste, pendiente, .. } => {
                 ui.heading(ajuste.nombre());
                 let antes = *ajuste;
                 let mut s = |t: &str, v: &mut f32, a: f32, b: f32| {
@@ -1261,12 +1345,7 @@ impl App {
                     }
                     _ => {}
                 }
-                if antes != *ajuste || std::mem::take(pendiente) {
-                    let doc = &mut self.pestanas[self.actual].doc;
-                    let sel = doc.seleccion.clone();
-                    ajuste.aplicar(doc.capa_mut(), base, sel.as_deref());
-                    ui.ctx().request_repaint();
-                }
+                *pendiente |= antes != *ajuste;
                 botones(ui, "Aplicar")
             }
             Dialogo::Cerrar(id) => {
@@ -1360,7 +1439,10 @@ impl App {
                 d.seleccion = Some(s.suavizar(radio / 2.0).into());
                 true
             }),
-            Dialogo::Ajuste { ajuste, .. } => self.p().registrar(ajuste.nombre()),
+            Dialogo::Ajuste { ajuste, .. } => {
+                self.aceptando = false;
+                self.p().registrar(ajuste.nombre());
+            }
             Dialogo::Cerrar(id) => self.cerrar(id),
             Dialogo::Salir => {
                 self.salir = true;
@@ -1381,6 +1463,7 @@ impl eframe::App for App {
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             // Un ajuste a medias se descarta antes de preguntar.
+            self.olvidar_calculo();
             if let Some(Dialogo::Ajuste { base, .. }) = self.dialogo.take() {
                 self.p().doc.capa_mut().bloques = base.bloques;
             }

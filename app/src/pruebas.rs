@@ -65,6 +65,19 @@ fn orden(t: &mut Harness<App>, o: Orden) {
     let ctx = t.ctx.clone();
     t.state_mut().ejecutar(&ctx, o);
     t.run_steps(3);
+    esperar_calculo(t);
+}
+
+/// La vista previa de los ajustes se calcula en otro hilo.
+fn esperar_calculo(t: &mut Harness<App>) {
+    for _ in 0..2000 {
+        if !t.state().calculando() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        t.step();
+    }
+    panic!("el calculo no termino");
 }
 
 fn captura(t: &mut Harness<App>, nombre: &str) {
@@ -638,4 +651,33 @@ fn panel_de_color() {
     t.run_steps(2);
     assert_eq!(t.state().secundario.px(), antes);
     captura(&mut t, "color");
+}
+
+#[test]
+fn ajustes_en_segundo_plano() {
+    let mut t = abrir(300, 200);
+    let ctx = t.ctx.clone();
+    // Aplicar sin esperar a la vista previa: se aplica cuando termina, no antes ni a medias.
+    t.state_mut().ejecutar(&ctx, Orden::Ajustar(Ajuste::BrilloContraste { brillo: -50.0, contraste: 0.0 }));
+    t.run_steps(2);
+    t.get_by_label("Aplicar").click();
+    for _ in 0..500 {
+        t.step();
+        if t.state().dialogo.is_none() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(3));
+    }
+    assert!(t.state().dialogo.is_none());
+    let oscuro = px(&t, 10, 10);
+    assert!(oscuro[0] < 210);
+    assert_eq!(t.state_mut().p().hist.pasos().last().unwrap().nombre, "Brillo y contraste");
+    // Cancelar sin esperar: un resultado que llega tarde no cambia la imagen.
+    t.state_mut().ejecutar(&ctx, Orden::Ajustar(Ajuste::Desenfoque { radio: 100.0 }));
+    t.step();
+    tecla(&mut t, Modifiers::NONE, Key::Escape);
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    t.run_steps(3);
+    assert_eq!(px(&t, 10, 10), oscuro);
+    assert_eq!(t.state_mut().p().hist.pasos().len(), 2);
 }
