@@ -1,7 +1,9 @@
 //! Controles de cada ajuste y efecto, y sus valores iniciales.
 use eframe::egui::{self, Color32, Rect, Sense, Slider, Stroke, StrokeKind, Ui, pos2, vec2};
-use nucleo::filtros::{Ajuste, Borde};
+use nucleo::filtros::{Ajuste, Borde, Direccion};
 
+const DIRECCIONES: [(Direccion, &str); 3] =
+    [(Direccion::Fuera, "Hacia fuera"), (Direccion::Dentro, "Hacia dentro"), (Direccion::Ambas, "Ambas")];
 const MEDIO: [f32; 2] = [0.0, 0.0];
 const EXTENDER: Borde = Borde::Extender;
 const BORDES: [(Borde, &str); 3] =
@@ -10,8 +12,8 @@ const BORDES: [(Borde, &str); 3] =
 pub const DESENFOQUES: [Ajuste; 8] = [
     Ajuste::Desenfoque { radio: 5.0, borde: EXTENDER },
     Ajuste::Movimiento { angulo: 25.0, distancia: 10.0, centrado: true, calidad: 5, borde: EXTENDER },
-    Ajuste::Radial { angulo: 2.0, centro: MEDIO, calidad: 5, borde: EXTENDER },
-    Ajuste::Zoom { cantidad: 10.0, centro: MEDIO, calidad: 5 },
+    Ajuste::Radial { angulo: 2.0, centro: MEDIO, centrado: true, calidad: 5, borde: EXTENDER },
+    Ajuste::Zoom { cantidad: 10.0, centro: MEDIO, direccion: Direccion::Fuera, calidad: 5, borde: Borde::Extender },
     Ajuste::Lente { radio: 8.0, brillo: 0.0, borde: EXTENDER },
     Ajuste::Superficie { radio: 6.0, umbral: 15.0 },
     Ajuste::Mediana { radio: 5.0, percentil: 50.0 },
@@ -49,16 +51,20 @@ pub fn controles(ui: &mut Ui, a: &mut Ajuste) {
             fila_calidad(ui, calidad);
             bordes(ui, borde);
         }
-        Ajuste::Radial { angulo, centro, calidad, borde } => {
+        Ajuste::Radial { angulo, centro, centrado, calidad, borde } => {
             fila(ui, "Ángulo", angulo, 0.0..=180.0);
             punto(ui, centro);
+            ui.checkbox(centrado, "Centrado").on_hover_text("Girar hacia los dos lados en lugar de uno solo");
             fila_calidad(ui, calidad);
             bordes(ui, borde);
         }
-        Ajuste::Zoom { cantidad, centro, calidad } => {
+        Ajuste::Zoom { cantidad, centro, direccion, calidad, borde } => {
             fila(ui, "Cantidad", cantidad, 0.0..=100.0);
             punto(ui, centro);
+            lista(ui, "Dirección", direccion, &DIRECCIONES);
             fila_calidad(ui, calidad);
+            // Hacia fuera, con el centro dentro de la imagen, nunca se mira mas alla del borde.
+            ui.add_enabled_ui(*direccion != Direccion::Fuera, |ui| bordes(ui, borde));
         }
         Ajuste::Lente { radio, brillo, borde } => {
             fila(ui, "Radio", radio, 1.0..=100.0);

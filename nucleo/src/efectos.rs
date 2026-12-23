@@ -1,5 +1,7 @@
 //! Desenfoques y ruido que miran los vecinos de cada pixel.
-use crate::filtros::{Borde, Recorte};
+// Cada efecto recibe sus opciones sueltas.
+#![allow(clippy::too_many_arguments)]
+use crate::filtros::{Borde, Direccion, Recorte};
 use crate::mezcla::{despremultiplicar, premultiplicar};
 use crate::{Area, Capa, NADA, Px};
 use rayon::prelude::*;
@@ -157,25 +159,43 @@ pub fn radial(
     area: Area,
     angulo: f32,
     pos: [f32; 2],
+    centrado: bool,
     calidad: u32,
     borde: Borde,
     no: &AtomicBool,
 ) -> Recorte {
     let o = centro(c, pos);
     let total = angulo.to_radians();
+    let desde = if centrado { -0.5 } else { 0.0 };
     let largo = |q: [f32; 2]| (q[0] - o[0]).hypot(q[1] - o[1]) * total;
-    camino(c, area, calidad, borde, no, -0.5, largo, |q, t| {
+    camino(c, area, calidad, borde, no, desde, largo, |q, t| {
         let d = [q[0] - o[0], q[1] - o[1]];
         let (sn, cs) = (total * t).sin_cos();
         [o[0] + d[0] * cs - d[1] * sn, o[1] + d[0] * sn + d[1] * cs]
     })
 }
 
-pub fn zoom(c: &Capa, area: Area, cantidad: f32, pos: [f32; 2], calidad: u32, no: &AtomicBool) -> Recorte {
+pub fn zoom(
+    c: &Capa,
+    area: Area,
+    cantidad: f32,
+    pos: [f32; 2],
+    direccion: Direccion,
+    calidad: u32,
+    borde: Borde,
+    no: &AtomicBool,
+) -> Recorte {
     let o = centro(c, pos);
     let k = 1.0 - cantidad / 100.0 * 0.5;
-    let largo = |q: [f32; 2]| (q[0] - o[0]).hypot(q[1] - o[1]) * (1.0 - k);
-    camino(c, area, calidad, Borde::Extender, no, 0.0, largo, |q, t| {
+    // Hacia fuera cada pixel toma de entre el y el centro; hacia dentro, de mas lejos.
+    let desde = match direccion {
+        Direccion::Fuera => 0.0,
+        Direccion::Dentro => -1.0,
+        Direccion::Ambas => -0.5,
+    };
+    let tramo = k.powf(desde) - k.powf(desde + 1.0);
+    let largo = |q: [f32; 2]| (q[0] - o[0]).hypot(q[1] - o[1]) * tramo;
+    camino(c, area, calidad, borde, no, desde, largo, |q, t| {
         let e = k.powf(t);
         [o[0] + (q[0] - o[0]) * e, o[1] + (q[1] - o[1]) * e]
     })

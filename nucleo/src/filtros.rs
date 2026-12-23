@@ -27,6 +27,15 @@ impl Borde {
     }
 }
 
+/// Hacia donde se estira el desenfoque de zoom.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Direccion {
+    #[default]
+    Fuera,
+    Dentro,
+    Ambas,
+}
+
 /// Desenfoque gaussiano (tres pasadas de caja, tarda lo mismo con cualquier radio).
 /// Los bordes repiten el ultimo pixel.
 pub fn gauss(v: &mut Vec<[f32; 4]>, w: usize, h: usize, sigma: f32) {
@@ -147,13 +156,17 @@ pub enum Ajuste {
     Radial {
         angulo: f32,
         centro: [f32; 2],
+        /// Gira hacia los dos lados en lugar de uno solo.
+        centrado: bool,
         calidad: u32,
         borde: Borde,
     },
     Zoom {
         cantidad: f32,
         centro: [f32; 2],
+        direccion: Direccion,
         calidad: u32,
+        borde: Borde,
     },
     Lente {
         radio: f32,
@@ -284,11 +297,11 @@ impl Ajuste {
                     Ajuste::Movimiento { angulo, distancia, centrado, calidad, borde } => {
                         efectos::movimiento(base, area, angulo, distancia, centrado, calidad, borde, no)
                     }
-                    Ajuste::Radial { angulo, centro, calidad, borde } => {
-                        efectos::radial(base, area, angulo, centro, calidad, borde, no)
+                    Ajuste::Radial { angulo, centro, centrado, calidad, borde } => {
+                        efectos::radial(base, area, angulo, centro, centrado, calidad, borde, no)
                     }
-                    Ajuste::Zoom { cantidad, centro, calidad } => {
-                        efectos::zoom(base, area, cantidad, centro, calidad, no)
+                    Ajuste::Zoom { cantidad, centro, direccion, calidad, borde } => {
+                        efectos::zoom(base, area, cantidad, centro, direccion, calidad, borde, no)
                     }
                     Ajuste::Lente { radio, brillo, borde } => efectos::lente(base, area, radio, brillo, borde, no),
                     Ajuste::Superficie { radio, umbral } => efectos::superficie(base, area, entero(radio), umbral, no),

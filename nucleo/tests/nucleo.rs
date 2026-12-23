@@ -1,5 +1,5 @@
 use nucleo::figuras::{self, Degradado, Forma};
-use nucleo::filtros::{Ajuste, Borde};
+use nucleo::filtros::{Ajuste, Borde, Direccion};
 use nucleo::flotante::Flotante;
 use nucleo::trazo::{Punta, Tinta, Trazo};
 use nucleo::*;
@@ -348,8 +348,8 @@ fn vecinales() -> Vec<Ajuste> {
     let centro = [20.0, -10.0];
     vec![
         Ajuste::Movimiento { angulo: 30.0, distancia: 15.0, centrado: true, calidad: 5, borde: Borde::Extender },
-        Ajuste::Radial { angulo: 40.0, centro, calidad: 5, borde: Borde::Extender },
-        Ajuste::Zoom { cantidad: 60.0, centro, calidad: 5 },
+        Ajuste::Radial { angulo: 40.0, centro, centrado: true, calidad: 5, borde: Borde::Extender },
+        Ajuste::Zoom { cantidad: 60.0, centro, direccion: Direccion::Fuera, calidad: 5, borde: Borde::Extender },
         Ajuste::Lente { radio: 6.0, brillo: 0.0, borde: Borde::Extender },
         Ajuste::Lente { radio: 6.0, brillo: 80.0, borde: Borde::Extender },
         Ajuste::Superficie { radio: 5.0, umbral: 30.0 },
@@ -402,11 +402,18 @@ fn cada_desenfoque_hace_lo_suyo() {
     Ajuste::Movimiento { angulo: 90.0, distancia: 10.0, centrado: false, calidad: 5, borde: Borde::Extender }
         .aplicar(&mut c, &base, None);
     assert!(luz(&c, 50, 55) > 10 && luz(&c, 50, 45) == 0, "sin centrar va hacia un solo lado");
-    Ajuste::Radial { angulo: 20.0, centro: [0.0, 0.0], calidad: 5, borde: Borde::Extender }
+    Ajuste::Radial { angulo: 20.0, centro: [0.0, 0.0], centrado: true, calidad: 5, borde: Borde::Extender }
         .aplicar(&mut c, &base, None);
     assert_eq!(luz(&c, 50, 50), 255, "el centro no se mueve");
     assert!(luz(&c, 80, 53) > 5 && luz(&c, 77, 50) == 0, "gira sin acercarse");
-    Ajuste::Zoom { cantidad: 50.0, centro: [0.0, 0.0], calidad: 5 }.aplicar(&mut c, &base, None);
+    Ajuste::Zoom {
+        cantidad: 50.0,
+        centro: [0.0, 0.0],
+        direccion: Direccion::Fuera,
+        calidad: 5,
+        borde: Borde::Extender,
+    }
+    .aplicar(&mut c, &base, None);
     assert!(luz(&c, 85, 50) > 5 && luz(&c, 80, 54) == 0, "se estira desde el centro");
     Ajuste::Lente { radio: 5.0, brillo: 0.0, borde: Borde::Extender }.aplicar(&mut c, &base, None);
     let suma: u32 = c.extraer(Area::new(40, 40, 61, 61)).iter().map(|p| p[0] as u32).sum();
@@ -529,13 +536,16 @@ fn la_resolucion_se_guarda_y_se_lee() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-fn con_borde(borde: Borde) -> [Ajuste; 4] {
+fn con_borde(borde: Borde) -> [Ajuste; 4] {}
+
+fn con_borde(borde: Borde) -> [Ajuste; 5] {
     let centro = [0.0, 0.0];
     [
         Ajuste::Desenfoque { radio: 12.0, borde },
         Ajuste::Movimiento { angulo: 45.0, distancia: 20.0, centrado: true, calidad: 5, borde },
-        Ajuste::Radial { angulo: 30.0, centro, calidad: 5, borde },
+        Ajuste::Radial { angulo: 30.0, centro, centrado: true, calidad: 5, borde },
         Ajuste::Lente { radio: 8.0, brillo: 40.0, borde },
+        Ajuste::Zoom { cantidad: 80.0, centro, direccion: Direccion::Dentro, calidad: 5, borde },
     ]
 }
 
@@ -603,8 +613,14 @@ fn calidad_de_los_desenfoques_de_recorrido() {
     let borde = Borde::Extender;
     let con: [&dyn Fn(u32) -> Ajuste; 3] = [
         &|calidad| Ajuste::Movimiento { angulo: 20.0, distancia: 80.0, centrado: true, calidad, borde },
-        &|calidad| Ajuste::Radial { angulo: 60.0, centro, calidad, borde },
-        &|calidad| Ajuste::Zoom { cantidad: 80.0, centro, calidad },
+        &|calidad| Ajuste::Radial { angulo: 60.0, centro, centrado: true, calidad, borde },
+        &|calidad| Ajuste::Zoom {
+            cantidad: 80.0,
+            centro,
+            direccion: Direccion::Fuera,
+            calidad,
+            borde: Borde::Extender,
+        },
     ];
     for a in con {
         assert!(distintos(&base, a(1), a(10)) > 1000, "{:?}", a(1));
@@ -621,5 +637,28 @@ fn desenfoques_cancelados_no_escriben_el_resultado() {
         let mut c = base.clone();
         a.aplicar_cancelable(&mut c, &base, None, &no);
         assert_eq!(c.pixeles(), base.pixeles(), "{a:?}");
+    }
+}
+
+#[test]
+fn sentido_del_radial_y_del_zoom() {
+    let (w, h) = (101, 101);
+    let mut pix = vec![[0, 0, 0, 255]; w * h];
+    pix[50 * w + 80] = BLANCO;
+    let base = Capa::desde_pixeles("p", w, h, &pix);
+    let mut c = base.clone();
+    let luz = |c: &Capa, x, y| c.px(x, y)[0];
+    let centro = [0.0, 0.0];
+    let borde = Borde::Extender;
+    for centrado in [true, false] {
+        Ajuste::Radial { angulo: 30.0, centro, centrado, calidad: 5, borde }.aplicar(&mut c, &base, None);
+        let (arriba, abajo) = (luz(&c, 79, 45), luz(&c, 79, 55));
+        assert!(if centrado { arriba > 5 && abajo > 5 } else { arriba.min(abajo) == 0 && arriba.max(abajo) > 5 });
+    }
+    for (direccion, fuera, dentro) in
+        [(Direccion::Fuera, true, false), (Direccion::Dentro, false, true), (Direccion::Ambas, true, true)]
+    {
+        Ajuste::Zoom { cantidad: 60.0, centro, direccion, calidad: 5, borde }.aplicar(&mut c, &base, None);
+        assert_eq!((luz(&c, 84, 50) > 3, luz(&c, 76, 50) > 3), (fuera, dentro), "{direccion:?}");
     }
 }
