@@ -14,6 +14,7 @@ mod formatos;
 mod juntas;
 mod numeros;
 mod recuperar;
+mod temas;
 mod texto;
 
 const BLANCO: [u8; 4] = [255; 4];

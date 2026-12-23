@@ -316,7 +316,7 @@ fn par(ui: &mut egui::Ui, a: &mut Tono, b: &mut Tono, e: &mut EstadoColor, cuadr
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, elegido, nombre));
         let p = ui.painter();
         fondo_cuadros(p, q, cuadros);
-        p.rect(q, 0.0, c32(c), Stroke::new(1.0, Color32::from_gray(210)), StrokeKind::Inside);
+        p.rect(q, 0.0, c32(c), Stroke::new(1.0, ui.visuals().text_color()), StrokeKind::Inside);
         if elegido {
             p.rect_stroke(q, 1.0, Stroke::new(2.0, ui.visuals().selection.bg_fill), StrokeKind::Outside);
         }
@@ -413,7 +413,7 @@ pub fn muestras(ui: &mut egui::Ui, a: Px, b: Px, cuadros: egui::TextureId) -> bo
         let mut m = Mesh::with_texture(cuadros);
         m.add_rect_with_uv(q, Rect::from_min_size(Pos2::ZERO, q.size() / 14.0), Color32::WHITE);
         p.add(Shape::mesh(m));
-        p.rect(q, 0.0, c32(c), Stroke::new(1.5, Color32::from_gray(230)), egui::StrokeKind::Inside);
+        p.rect(q, 0.0, c32(c), Stroke::new(1.5, ui.visuals().text_color()), egui::StrokeKind::Inside);
     }
     resp.clicked()
 }

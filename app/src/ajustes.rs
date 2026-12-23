@@ -236,7 +236,7 @@ fn punto(ui: &mut Ui, p: &mut [f32; 2]) {
         }
         let v = ui.style().interact(&resp);
         ui.painter().rect(r, 2.0, ui.visuals().extreme_bg_color, v.bg_stroke, StrokeKind::Inside);
-        let guia = Stroke::new(1.0, Color32::from_gray(75));
+        let guia = Stroke::new(1.0, v.fg_stroke.color.gamma_multiply(0.25));
         ui.painter().hline(r.x_range(), r.center().y, guia);
         ui.painter().vline(r.center().x, r.y_range(), guia);
         let q = r.center() + vec2(p[0], p[1]) / 100.0 * r.size() / 2.0;

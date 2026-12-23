@@ -606,7 +606,7 @@ pub struct Lista {
 fn muestra(ctx: &egui::Context, motor: &mut Motor, familia: &str) -> TextureHandle {
     let e = Estilo { familia: familia.into(), tam: (15.0 * ctx.pixels_per_point()).round(), ..Default::default() };
     let m = motor.maquetar("AaBbCc 123", &e);
-    let d = motor.dibujar(&m, &e, [225, 225, 225, 255], Area::new(-10, -100, 600, 100));
+    let d = motor.dibujar(&m, &e, [255; 4], Area::new(-10, -100, 600, 100));
     let tam = [d.area.ancho().max(1), d.area.alto().max(1)];
     let mut px: Vec<_> = d.pixeles().iter().map(|p| Color32::from_rgba_unmultiplied(p[0], p[1], p[2], p[3])).collect();
     px.resize(tam[0] * tam[1], Color32::TRANSPARENT);
@@ -679,12 +679,7 @@ fn lista_fuentes(ui: &mut Ui, lista: &mut Lista, familia: &mut String) {
                         let zona = Rect::from_min_max(r.min + vec2(190.0, 0.0), r.max);
                         let q = Rect::from_min_size(zona.left_center() - vec2(0.0, s.y / 2.0), s);
                         let uv = Rect::from_min_max(Pos2::ZERO, egui::pos2(1.0, 1.0));
-                        ui.painter().with_clip_rect(zona.intersect(ui.clip_rect())).image(
-                            t.id(),
-                            q,
-                            uv,
-                            Color32::WHITE,
-                        );
+                        ui.painter().with_clip_rect(zona.intersect(ui.clip_rect())).image(t.id(), q, uv, color);
                     }
                     if resp.clicked() {
                         elegida = Some(f.to_string());

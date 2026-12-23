@@ -18,6 +18,7 @@ mod recordar;
 mod recuperar;
 #[cfg(target_os = "linux")]
 mod soltar;
+mod tema;
 mod texto;
 mod traer;
 mod trazado;

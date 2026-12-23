@@ -1,7 +1,7 @@
 //! Calidad al guardar un JPG, con vista previa de como queda y cuanto ocupa.
 use eframe::egui::{
-    self, Color32, ColorImage, CursorIcon, Rect, RichText, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions,
-    Ui, Vec2, pos2, vec2,
+    self, Color32, ColorImage, CursorIcon, Rect, RichText, Sense, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2,
+    pos2, vec2,
 };
 use nucleo::{Documento, archivo};
 use rayon::prelude::*;
@@ -109,7 +109,7 @@ impl Jpg {
         let mueve = resp.drag_delta() * e;
         self.esquina[0] = (self.esquina[0] - mueve.x).clamp(0.0, (w - tw) as f32);
         self.esquina[1] = (self.esquina[1] - mueve.y).clamp(0.0, (h - th) as f32);
-        ui.painter().rect_filled(r, 0.0, Color32::from_gray(30));
+        ui.painter().rect_filled(r, 0.0, ui.visuals().extreme_bg_color);
         if let Some(p) = &self.prueba {
             let zona = [self.esquina[0] as usize, self.esquina[1] as usize, tw, th];
             if self.dibujo.as_ref().is_none_or(|d| d.1 != zona || d.2 != p.calidad) {
@@ -129,7 +129,7 @@ impl Jpg {
             let m = Rect::from_center_size(r.center(), vec2(tw as f32, th as f32) / e);
             ui.painter().image(t.id(), m, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         }
-        ui.painter().rect_stroke(r, 0.0, Stroke::new(1.0, Color32::from_gray(75)), StrokeKind::Inside);
+        ui.painter().rect_stroke(r, 0.0, ui.visuals().window_stroke, StrokeKind::Inside);
         if w > tw || h > th {
             resp.on_hover_and_drag_cursor(CursorIcon::Grab).on_hover_text("Arrastra para ver otra parte");
         }

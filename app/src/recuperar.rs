@@ -629,6 +629,7 @@ impl App {
         let Some(c) = carpetas else { return };
         let (tx, rx) = channel();
         let (ctx, envio) = (ctx.clone(), tx.clone());
+        let pantalla = ctx.clone();
         let avisar = move |n| {
             _ = envio.send(n);
             ctx.request_repaint();
@@ -636,6 +637,7 @@ impl App {
         let m = &mut self.memoria;
         m.ajustes = Ajustes::leer(&c);
         m.enviados = m.ajustes.clone();
+        m.ajustes.tema.aplicar(&pantalla);
         m.noticias = Some((tx, rx));
         m.trabajador = Some(Trabajador::nuevo(c.estado.clone(), plazos, avisar));
         m.carpetas = Some(c);

@@ -258,7 +258,7 @@ pub struct App {
 
 impl App {
     pub fn nueva(ctx: &egui::Context, rutas: Vec<PathBuf>) -> Self {
-        estilo(ctx);
+        crate::tema::preparar(ctx);
         let (tx, rx) = channel();
         let mut a = Self {
             pestanas: vec![],
@@ -1046,6 +1046,7 @@ impl App {
                 op(ui, "Pantalla completa", Orden::PantallaCompleta);
             });
             ui.menu_button("Ayuda", |ui| op(ui, "Atajos de teclado", Orden::Atajos));
+            self.menu_configuracion(ui);
         });
         if pegar_archivo {
             self.dialogo_abrir(ui.ctx(), true);
@@ -1509,7 +1510,7 @@ impl App {
                     let texto = match &self.aviso {
                         Some((s, _)) => {
                             ui.ctx().request_repaint_after(Duration::from_secs(1));
-                            RichText::new(s).color(Color32::from_rgb(250, 200, 110))
+                            RichText::new(s).color(ui.visuals().warn_fg_color)
                         }
                         None if self.pestanas[i].ajustando() => RichText::new(
                             "Ajusta con los tiradores. Enter la fija, Esc la quita; otra figura también la fija.",
@@ -2107,7 +2108,7 @@ fn pestana(ui: &mut Ui, p: &mut Pestana, activa: bool, cuadros: egui::TextureId)
     fondo.add_rect_with_uv(m, Rect::from_min_size(egui::Pos2::ZERO, m.size() / 10.0), Color32::WHITE);
     pinta.add(egui::Shape::mesh(fondo));
     pinta.image(id, m, Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), Color32::WHITE);
-    pinta.rect_stroke(m, 0.0, Stroke::new(1.0, Color32::from_gray(95)), egui::StrokeKind::Outside);
+    pinta.rect_stroke(m, 0.0, ui.visuals().window_stroke, egui::StrokeKind::Outside);
     let x = r.left() + MARGEN + hueco + 8.0;
     let y = medio - nombre.size().y / 2.0;
     let fin = x + nombre.size().x;
@@ -2171,50 +2172,4 @@ fn atajo_texto(m: Modifiers, k: Key) -> String {
         Key::Minus => "-",
         k => k.name(),
     }
-}
-
-fn estilo(ctx: &egui::Context) {
-    let mut f = egui::FontDefinitions::default();
-    f.font_data.insert("Inter".into(), egui::FontData::from_static(include_bytes!("../assets/Inter.ttf")).into());
-    f.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "Inter".into());
-    ctx.set_fonts(f);
-    ctx.set_theme(egui::Theme::Dark);
-    // Ctrl + y Ctrl - son para la imagen, no para la interfaz.
-    ctx.options_mut(|o| o.zoom_with_keyboard = false);
-    ctx.all_styles_mut(|s| {
-        s.spacing.item_spacing = vec2(6.0, 5.0);
-        s.spacing.button_padding = vec2(8.0, 4.0);
-        s.spacing.slider_width = 110.0;
-        // Lo que mide un boton: asi todo lo de una fila tiene el mismo alto y queda centrado.
-        s.spacing.interact_size.y = 24.0;
-        let v = &mut s.visuals;
-        // Grises sin tinte: un fondo con color engana al elegir colores.
-        let g = Color32::from_gray;
-        v.panel_fill = g(43);
-        v.window_fill = g(50);
-        v.window_stroke = Stroke::new(1.0, g(78));
-        v.extreme_bg_color = g(30);
-        v.faint_bg_color = g(48);
-        v.selection.bg_fill = ACENTO;
-        v.selection.stroke = Stroke::new(1.0, Color32::WHITE);
-        v.window_corner_radius = 4.into();
-        v.menu_corner_radius = 4.into();
-        let w = &mut v.widgets;
-        for (e, relleno, borde, texto) in [
-            (&mut w.noninteractive, g(43), g(66), g(210)),
-            (&mut w.inactive, g(62), g(62), g(222)),
-            (&mut w.hovered, g(76), g(104), g(245)),
-            (&mut w.active, g(90), g(125), g(255)),
-            (&mut w.open, g(70), g(96), g(245)),
-        ] {
-            e.weak_bg_fill = relleno;
-            e.bg_fill = relleno;
-            e.bg_stroke = Stroke::new(1.0, borde);
-            e.fg_stroke.color = texto;
-            e.corner_radius = 3.into();
-        }
-        v.slider_trailing_fill = true;
-        v.popup_shadow = egui::Shadow::NONE;
-        v.window_shadow = egui::Shadow::NONE;
-    });
 }

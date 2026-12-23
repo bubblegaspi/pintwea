@@ -9,6 +9,8 @@ use nucleo::tonos::{self, Cuentas, Curva, Curvas, GAMMA_MAX, GAMMA_MIN, Histogra
 use nucleo::{Capa, Mascara};
 use std::sync::{Arc, OnceLock};
 
+/// Las graficas van sobre oscuro en todos los temas: los colores de los canales no se leen sobre claro.
+const FONDO: Color32 = Color32::from_gray(30);
 const CLARO: Color32 = Color32::from_gray(230);
 const RELLENO: Color32 = Color32::from_gray(95);
 const COLORES: [Color32; 3] =
@@ -89,7 +91,7 @@ impl Estado {
             if c.mapa == Mapa::Rgb {
                 for i in 0..3 {
                     let mut si = !self.apagados[i];
-                    let texto = RichText::new(CANALES[i]).color(COLORES[i]);
+                    let texto = nombre_canal(ui, i);
                     if ui.checkbox(&mut si, texto).on_hover_text("Editar esta curva").changed() {
                         self.apagados[i] = !si;
                         // Siempre queda alguna.
@@ -170,7 +172,7 @@ impl Estado {
         }
 
         let p = ui.painter().with_clip_rect(r);
-        p.rect_filled(r, 2.0, ui.visuals().extreme_bg_color);
+        p.rect_filled(r, 2.0, FONDO);
         if let Some(h) = self.histograma.get() {
             match c.mapa {
                 Mapa::Luminosidad => histograma(&p, g, &h.luz, Color32::from_gray(58)),
@@ -276,7 +278,7 @@ impl Estado {
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.canal, 0, "RGB").on_hover_text("Los tres colores a la vez");
             for i in 0..3 {
-                let texto = RichText::new(CANALES[i]).color(COLORES[i]);
+                let texto = if self.canal == i + 1 { CANALES[i].into() } else { nombre_canal(ui, i) };
                 ui.selectable_value(&mut self.canal, i + 1, texto);
             }
             ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
@@ -402,7 +404,7 @@ impl Estado {
         }
 
         let p = ui.painter();
-        p.rect_filled(caja, 2.0, ui.visuals().extreme_bg_color);
+        p.rect_filled(caja, 2.0, FONDO);
         let dentro = Rect::from_min_max(pos2(izq, caja.top() + 4.0), pos2(izq + ancho, caja.bottom()));
         if let Some(h) = cuentas {
             histograma(p, dentro, h, fondo);
@@ -424,7 +426,11 @@ impl Estado {
         for (i, &(v, color)) in marcas.iter().enumerate() {
             let c = x(v);
             let activo = mio == Some(primero + i);
-            let borde = if activo { Stroke::new(1.5, ACENTO) } else { Stroke::new(1.0, Color32::from_gray(190)) };
+            let borde = if activo {
+                Stroke::new(1.5, ACENTO)
+            } else {
+                Stroke::new(1.0, Color32::from_gray(if ui.visuals().dark_mode { 190 } else { 110 }))
+            };
             let puntas = vec![pos2(c, y), pos2(c + 6.0, y + 11.0), pos2(c - 6.0, y + 11.0)];
             p.add(Shape::convex_polygon(puntas, color, borde));
         }
@@ -507,6 +513,11 @@ fn fila(ui: &mut Ui, mut campo: impl FnMut(&mut Ui, usize)) {
         hijo.spacing_mut().interact_size.x = ANCHO;
         campo(&mut hijo, i);
     }
+}
+
+fn nombre_canal(ui: &Ui, i: usize) -> RichText {
+    let oscurecer = if ui.visuals().dark_mode { 0.0 } else { 0.45 };
+    RichText::new(CANALES[i]).color(COLORES[i].lerp_to_gamma(Color32::BLACK, oscurecer))
 }
 
 fn numero(ui: &mut Ui, nombre: &str, campo: egui::DragValue) {

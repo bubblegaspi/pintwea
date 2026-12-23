@@ -2,6 +2,7 @@
 //! texto «clave=valor»: no hace falta ninguna dependencia y una linea rota solo se ignora.
 use crate::app::{App, Dialogo};
 use crate::recuperar::crear_carpeta;
+use crate::tema::Tema;
 use crate::traer::Fallo;
 use eframe::egui::{self, RichText, Ui};
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, percent_encode};
@@ -53,6 +54,7 @@ pub struct Ajustes {
     pub alto_color_mas: Option<f32>,
     pub alto_capas: Option<f32>,
     pub color_mas: bool,
+    pub tema: Tema,
     /// Extension con la que se guardo la ultima imagen de una capa, y la ultima de varias.
     pub formato: Option<String>,
     pub formato_capas: Option<String>,
@@ -69,6 +71,7 @@ impl Ajustes {
         linea("ventana", self.ventana.map(|[w, h]| format!("{w}x{h}")));
         linea("maximizada", Some(self.maximizada.to_string()));
         linea("color_mas", Some(self.color_mas.to_string()));
+        linea("tema", Some(self.tema.clave().into()));
         linea("formato", self.formato.clone());
         linea("formato_capas", self.formato_capas.clone());
         for (k, v) in [
@@ -90,6 +93,7 @@ impl Ajustes {
                 "ventana" => a.ventana = v.split_once('x').and_then(|(w, h)| Some([medida(w)?, medida(h)?])),
                 "maximizada" => a.maximizada = v == "true",
                 "color_mas" => a.color_mas = v == "true",
+                "tema" => a.tema = Tema::de_clave(v),
                 "formato" => a.formato = Some(v.into()),
                 "formato_capas" => a.formato_capas = Some(v.into()),
                 "ancho_paneles" => a.ancho_paneles = medida(v),

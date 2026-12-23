@@ -320,7 +320,7 @@ impl Nueva {
         };
         ui.allocate_ui_with_layout(vec2(ANCHO, 18.0), Layout::left_to_right(Align::Center), |ui| {
             ui.set_min_size(vec2(ANCHO, 18.0));
-            ui.colored_label(Color32::from_rgb(250, 200, 110), aviso);
+            ui.colored_label(ui.visuals().warn_fg_color, aviso);
         });
         ui.separator();
         let fin = botones(ui);
