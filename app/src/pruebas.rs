@@ -429,7 +429,8 @@ fn galeria() {
     arrastrar(&mut t, &[(450.0, 0.0), (450.0, 600.0)]);
     orden(&mut t, Orden::CapaNueva);
     let a = t.state_mut();
-    a.herramienta = H::Elipse;
+    a.herramienta = H::Figuras;
+    a.op.figura = nucleo::formas::TipoFigura::Elipse;
     (a.op.con_borde, a.op.con_relleno) = (false, true);
     a.primario.poner([255, 235, 59, 255]);
     arrastrar(&mut t, &[(620.0, 80.0), (760.0, 220.0)]);

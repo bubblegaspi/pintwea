@@ -5,7 +5,7 @@ use eframe::egui::{
     self, Color32, ColorImage, CursorIcon, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, Rect, Sense,
     Shape, Stroke, TextureHandle, TextureOptions, vec2,
 };
-use nucleo::figuras::{self, Degradado, Forma};
+use nucleo::figuras::{self, Degradado};
 use nucleo::flotante::Flotante;
 use nucleo::iman;
 use nucleo::trazo::{Punta, Tinta, Trazo};
@@ -30,6 +30,10 @@ pub struct Pestana {
     intento: Option<(u64, usize)>,
     pub cursor: Option<[f32; 2]>,
     pasos_rueda: f32,
+    /// Origen del tampon de clonar.
+    pub clon: Option<crate::clonar::Clon>,
+    /// Figura dibujada que todavia se puede ajustar.
+    pub figura: Option<Box<crate::trazado::EnCurso>>,
     caja: Option<(Arc<Mascara>, Option<Area>)>,
     /// Vista previa para la pestana y el paso del historial que muestra.
     miniatura: Option<(u64, TextureHandle)>,
@@ -53,6 +57,8 @@ pub struct Entorno<'a> {
 pub struct Salida {
     pub color: Option<(Px, bool)>,
     pub aviso: Option<&'static str>,
+    /// Se empezo algo con el color elegido.
+    pub usado: bool,
 }
 
 impl Pestana {
@@ -71,6 +77,8 @@ impl Pestana {
             intento: None,
             cursor: None,
             pasos_rueda: 0.0,
+            clon: None,
+            figura: None,
             caja: None,
             miniatura: None,
             calidad: None,
@@ -85,6 +93,7 @@ impl Pestana {
 
     /// Termina lo que haya a medias. Hay que llamarlo antes de tocar el documento desde fuera.
     pub fn soltar(&mut self) {
+        self.fijar_figura();
         self.cancelar();
         self.flotante = None;
         self.varita = None;
@@ -107,6 +116,9 @@ impl Pestana {
     pub fn cancelar(&mut self) -> bool {
         // Un texto a medias no se descarta: queda como esta.
         self.terminar_texto();
+        if self.descartar_figura() {
+            return true;
+        }
         let Some(a) = self.accion.take() else { return false };
         if let Accion::Mover { original, .. } = a {
             self.flotante = Some(*original);
@@ -213,6 +225,7 @@ impl Pestana {
             self.entrada(ui, &resp, ent, &mut sal);
         }
         self.actualizar_texto(&ent.op.texto, ent.primario);
+        self.actualizar_figura(ent);
 
         let p = ui.painter_at(rect);
         p.rect_filled(rect, 0.0, ui.visuals().extreme_bg_color);
@@ -271,6 +284,9 @@ impl Pestana {
         self.cursor = puntero.filter(|_| encima).map(|p| self.vista.a_imagen(p));
         if ent.herramienta == Herramienta::Mover && self.accion.is_none() && !ui.ctx().egui_wants_keyboard_input() {
             self.flechas(ui);
+        }
+        if self.accion.is_none() && !ui.ctx().egui_wants_keyboard_input() {
+            self.flechas_figura(ui);
         }
     }
 
@@ -333,6 +349,10 @@ impl Pestana {
         let op = ent.op;
         let color = if sec { ent.secundario } else { ent.primario };
         let h = ent.herramienta;
+        if h == H::Clonar && (mods.ctrl || mods.command) {
+            self.elegir_origen(p);
+            return;
+        }
         if !self.doc.capa().visible && !h.es_seleccion() && h != H::Cuentagotas {
             sal.aviso = Some("La capa activa está oculta: actívala con el ojo para dibujar en ella");
             return;
@@ -355,17 +375,18 @@ impl Pestana {
                 trazo.hasta(self.doc.capa_mut(), sel.as_deref(), p);
                 self.accion = Some(Accion::Trazo { trazo, lapiz: false, nombre: h.nombre() });
             }
+            H::Clonar => match self.empezar_clon(p, punta, op.clonar_todo) {
+                Ok(trazo) => self.accion = Some(Accion::Trazo { trazo, lapiz: false, nombre: h.nombre() }),
+                Err(e) => sal.aviso = Some(e),
+            },
             H::Lapiz => {
                 let mut trazo = Trazo::nuevo(self.doc.capa(), Tinta::Color(color), Punta { opacidad: 255, ..punta });
                 trazo.lapiz(self.doc.capa_mut(), sel.as_deref(), p);
                 self.accion = Some(Accion::Trazo { trazo, lapiz: true, nombre: h.nombre() });
             }
-            H::Linea => {
-                let trazo = Trazo::nuevo(self.doc.capa(), Tinta::Color(color), punta);
-                self.accion = Some(Accion::Linea { trazo, desde: p });
-            }
-            H::Rectangulo | H::Elipse => {
-                self.accion = Some(Accion::Forma { base: self.doc.capa().clone(), desde: p, secundario: sec });
+            H::Linea | H::Figuras => {
+                self.empezar_figura(p, pos, sec, ent);
+                sal.usado = true;
             }
             H::Degradado => {
                 self.accion = Some(Accion::Degradado { base: self.doc.capa().clone(), desde: p, secundario: sec });
@@ -410,38 +431,22 @@ impl Pestana {
     }
 
     fn arrastrar(&mut self, p: [f32; 2], mods: Modifiers, ent: &Entorno, sal: &mut Salida) {
+        if let Some(Accion::Figura { .. }) = self.accion {
+            return self.arrastrar_figura(p, mods, ent);
+        }
         let sel = self.doc.seleccion.clone();
         let sel = sel.as_deref();
         let Some(accion) = &mut self.accion else { return };
         match accion {
             Accion::Trazo { trazo, lapiz: false, .. } => trazo.hasta(self.doc.capa_mut(), sel, p),
             Accion::Trazo { trazo, .. } => trazo.lapiz(self.doc.capa_mut(), sel, p),
-            Accion::Linea { trazo, desde } => {
-                let q = if mods.shift { angulo_fijo(*desde, p) } else { p };
-                trazo.recta(self.doc.capa_mut(), sel, *desde, q);
-            }
-            Accion::Forma { base, desde, secundario } => {
-                let (a, b) = if *secundario { (ent.secundario, ent.primario) } else { (ent.primario, ent.secundario) };
-                let (borde, relleno) = (ent.op.con_borde, ent.op.con_relleno);
-                let hasta = if mods.shift { cuadrado(*desde, p) } else { p };
-                let r = |v: [f32; 2]| v.map(f32::round);
-                let f = Forma {
-                    elipse: ent.herramienta == Herramienta::Elipse,
-                    desde: r(*desde),
-                    hasta: r(hasta),
-                    grosor: ent.op.diametro,
-                    borde: borde.then_some(a),
-                    // Solo relleno: usa el primario. Con borde y relleno: el relleno es el secundario.
-                    relleno: relleno.then_some(if borde { b } else { a }),
-                };
-                figuras::forma(self.doc.capa_mut(), base, sel, f);
-            }
+            Accion::Figura { .. } => {}
             Accion::Degradado { base, desde, secundario } => {
                 let (mut c0, mut c1) = (ent.primario, if ent.op.a_transparente { NADA } else { ent.secundario });
                 if *secundario {
                     std::mem::swap(&mut c0, &mut c1);
                 }
-                let hasta = if mods.shift { angulo_fijo(*desde, p) } else { p };
+                let hasta = if mods.shift { crate::trazado::angulo_fijo(*desde, p) } else { p };
                 let g = Degradado { desde: *desde, hasta, radial: ent.op.radial, c0, c1 };
                 figuras::degradado(self.doc.capa_mut(), base, sel, g);
             }
@@ -529,10 +534,11 @@ impl Pestana {
         if let (Some(Accion::Mover { movido: true, .. }), Some(f)) = (&self.accion, &self.flotante) {
             f.dibujar(&mut self.doc);
         }
+        if let Some(Accion::Figura { .. }) = self.accion {
+            return self.soltar_figura();
+        }
         match self.accion.take() {
             Some(Accion::Trazo { nombre, .. }) => self.registrar(nombre),
-            Some(Accion::Linea { .. }) => self.registrar("Línea"),
-            Some(Accion::Forma { .. }) => self.registrar(ent.herramienta.nombre()),
             Some(Accion::Degradado { desde, base, .. }) => {
                 if (p[0] - desde[0]).hypot(p[1] - desde[1]) < 1.0 {
                     self.doc.capa_mut().bloques = base.bloques;
@@ -648,16 +654,24 @@ impl Pestana {
             }
         }
 
-        if let Some(Accion::Mover { guias, .. }) = &self.accion {
+        self.marco_figura(p, ui.visuals().selection.bg_fill);
+        if let Some(Accion::Mover { guias, .. } | Accion::Figura { guias, .. }) = &self.accion {
             self.guias(p, guias);
         }
         self.adornos_texto(ui, p, resp, ent.activo);
+
+        if ent.herramienta == Herramienta::Clonar {
+            self.marca_origen(p);
+        }
 
         let Some(pos) = ui.input(|i| i.pointer.latest_pos()).filter(|_| resp.contains_pointer() && ent.activo) else {
             return;
         };
         if let (Some(Accion::Mover { agarre: Agarre::Giro, .. }), Some(f)) = (&self.accion, &self.flotante) {
             etiqueta_angulo(p, pos, f.angulo);
+        }
+        if let Some(a) = self.angulo_figura() {
+            etiqueta_angulo(p, pos, a);
         }
         let mano =
             ent.herramienta == Herramienta::Mano || (self.texto.is_none() && ui.input(|i| i.key_down(Key::Space)));
@@ -676,6 +690,8 @@ impl Pestana {
             }
         } else if ent.herramienta == Herramienta::Texto {
             self.cursor_texto(pos, ui.input(|i| i.modifiers))
+        } else if self.figura.is_some() {
+            self.cursor_figura(pos)
         } else {
             CursorIcon::Crosshair
         };
@@ -751,15 +767,6 @@ fn cuadrado(a: [f32; 2], p: [f32; 2]) -> [f32; 2] {
     let d = [p[0] - a[0], p[1] - a[1]];
     let l = d[0].abs().max(d[1].abs());
     [a[0] + l.copysign(d[0]), a[1] + l.copysign(d[1])]
-}
-
-/// Ajusta la recta a multiplos de 15 grados.
-fn angulo_fijo(a: [f32; 2], p: [f32; 2]) -> [f32; 2] {
-    let d = [p[0] - a[0], p[1] - a[1]];
-    let paso = std::f32::consts::PI / 12.0;
-    let t = (d[1].atan2(d[0]) / paso).round() * paso;
-    let l = d[0].hypot(d[1]);
-    [a[0] + l * t.cos(), a[1] + l * t.sin()]
 }
 
 /// Reduce una imagen de `w` x `h` para que entre en `caja`, promediando 3 x 3 muestras por punto.

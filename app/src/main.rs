@@ -2,6 +2,7 @@
 
 mod ajustes;
 mod app;
+mod clonar;
 mod color;
 mod graficas;
 mod herramientas;
@@ -17,6 +18,7 @@ mod recuperar;
 mod soltar;
 mod texto;
 mod traer;
+mod trazado;
 mod vista;
 
 use eframe::egui;

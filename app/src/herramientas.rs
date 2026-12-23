@@ -1,4 +1,6 @@
+use crate::trazado::Asa;
 use nucleo::flotante::Flotante;
+use nucleo::formas::{Geometria, Patron, TipoFigura};
 use nucleo::iman::Guias;
 use nucleo::trazo::Trazo;
 use nucleo::{Capa, Combinar, Mascara};
@@ -19,9 +21,9 @@ pub enum Herramienta {
     Bote,
     Degradado,
     Cuentagotas,
+    Clonar,
     Linea,
-    Rectangulo,
-    Elipse,
+    Figuras,
     Texto,
 }
 
@@ -42,10 +44,10 @@ impl Herramienta {
         Bote,
         Degradado,
         Cuentagotas,
+        Clonar,
         Texto,
         Linea,
-        Rectangulo,
-        Elipse,
+        Figuras,
     ];
 
     pub fn nombre(self) -> &'static str {
@@ -63,9 +65,9 @@ impl Herramienta {
             Bote => "Bote de pintura",
             Degradado => "Degradado",
             Cuentagotas => "Cuentagotas",
+            Clonar => "Tampón de clonar",
             Linea => "Línea",
-            Rectangulo => "Rectángulo",
-            Elipse => "Elipse",
+            Figuras => "Figuras",
             Texto => "Texto",
         }
     }
@@ -83,7 +85,8 @@ impl Herramienta {
             Degradado => "G",
             Cuentagotas => "K",
             Texto => "T",
-            Linea | Rectangulo | Elipse => "O",
+            Clonar => "L",
+            Linea | Figuras => "O",
         }
     }
 
@@ -102,9 +105,10 @@ impl Herramienta {
             Difuminar => "Pasa por encima para desenfocar. Cada pasada difumina más.",
             Bote => "Rellena la zona de color parecido.",
             Degradado => "Arrastra desde donde empieza hasta donde termina el degradado.",
+            Clonar => "Ctrl+clic elige de dónde copiar; después pinta. [ y ] cambian el tamaño.",
             Cuentagotas => "Clic izquierdo o derecho para tomar el color primario o secundario.",
-            Linea => "Arrastra para trazar una recta. Mayús fija el ángulo.",
-            Rectangulo | Elipse => "Arrastra para dibujar. Mayús mantiene la proporción.",
+            Linea => "Arrastra para trazar; después los puntos del medio la curvan. Mayús fija el ángulo.",
+            Figuras => "Arrastra para dibujar. Mayús mantiene la proporción.",
             Texto => "Clic y escribe. Para moverlo, arrastra el marco o Ctrl+arrastra. Esc termina.",
         }
     }
@@ -114,12 +118,12 @@ impl Herramienta {
     }
 
     pub fn usa_color(self) -> bool {
-        matches!(self, Pincel | Lapiz | Bote | Degradado | Linea | Rectangulo | Elipse | Texto)
+        matches!(self, Pincel | Lapiz | Bote | Degradado | Linea | Figuras | Texto)
     }
 
     /// Herramientas con punta redonda de tamano ajustable.
     pub fn es_pincel(self) -> bool {
-        matches!(self, Pincel | Borrador | Difuminar | Linea)
+        matches!(self, Pincel | Borrador | Difuminar | Clonar)
     }
 }
 
@@ -138,14 +142,12 @@ pub enum Accion {
         lapiz: bool,
         nombre: &'static str,
     },
-    Linea {
-        trazo: Trazo,
-        desde: [f32; 2],
-    },
-    Forma {
-        base: Capa,
-        desde: [f32; 2],
-        secundario: bool,
+    /// Se arrastra algo de la figura sin fijar (ver `trazado`).
+    Figura {
+        asa: Asa,
+        inicio: [f32; 2],
+        original: Geometria,
+        guias: Guias,
     },
     Degradado {
         base: Capa,
@@ -188,11 +190,20 @@ pub struct Opciones {
     pub tolerancia: f32,
     pub contigua: bool,
     pub toda_la_imagen: bool,
+    /// El tampon copia de todas las capas juntas y no solo de la del origen.
+    pub clonar_todo: bool,
     pub modo_sel: Combinar,
     pub radial: bool,
     pub a_transparente: bool,
     pub con_borde: bool,
     pub con_relleno: bool,
+    pub figura: TipoFigura,
+    pub patron: Patron,
+    /// De las esquinas redondeadas.
+    pub radio: f32,
+    pub puntas: u32,
+    /// Punta de flecha al principio y al final de la linea.
+    pub flechas: [bool; 2],
     /// Ajustar a bordes y angulos al mover y transformar.
     pub iman: bool,
     pub texto: nucleo::texto::Estilo,
@@ -209,11 +220,17 @@ impl Default for Opciones {
             tolerancia: 25.0,
             contigua: true,
             toda_la_imagen: false,
+            clonar_todo: false,
             modo_sel: Combinar::Reemplazar,
             radial: false,
             a_transparente: false,
             con_borde: true,
             con_relleno: false,
+            figura: Default::default(),
+            patron: Default::default(),
+            radio: 20.0,
+            puntas: 5,
+            flechas: [false; 2],
             iman: true,
             texto: Default::default(),
         }
