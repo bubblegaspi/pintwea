@@ -54,7 +54,7 @@ pub unsafe fn escuchar(display: *mut c_void, avisar: impl Fn(Aviso) + Send + Syn
     let seat: WlSeat = globales.bind(&q, 1..=1, ()).ok()?;
     let gestor: WlDataDeviceManager = globales.bind(&q, 3..=3, ()).ok()?;
     let _ = gestor.get_data_device(&seat, &q, ());
-    let (leer, fin) = rustix::pipe::pipe().ok()?;
+    let (leer, fin) = tuberia().ok()?;
     let estado = Estado { avisar: Arc::new(avisar), actual: None };
     let hilo =
         std::thread::Builder::new().name("soltar".into()).spawn(move || atender(con, cola, estado, leer)).ok()?;
@@ -127,8 +127,14 @@ fn interpretar(tipo: &str, datos: Vec<u8>) -> Vec<Origen> {
     }
 }
 
+/// Que no la hereden los programas que se abran: mientras vivieran no se cerraria, y al salir el hilo
+/// esperaria con ellos.
+fn tuberia() -> rustix::io::Result<(OwnedFd, OwnedFd)> {
+    rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)
+}
+
 fn recibir(con: &Connection, oferta: &WlDataOffer, tipo: &str) -> Option<Vec<u8>> {
-    let (leer, escribir) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC).ok()?;
+    let (leer, escribir) = tuberia().ok()?;
     oferta.receive(tipo.into(), escribir.as_fd());
     con.flush().ok()?;
     drop(escribir);
@@ -295,5 +301,19 @@ mod pruebas {
         );
         assert_eq!(interpretar("image/png", vec![1, 2]), [Origen::Datos(vec![1, 2])]);
         assert!(interpretar("image/png", vec![]).is_empty());
+    }
+
+    #[test]
+    fn los_programas_que_se_abren_no_heredan_la_tuberia() {
+        use std::io::Read;
+        let (leer, escribir) = tuberia().unwrap();
+        let mut otro = std::process::Command::new("sleep").arg("5").spawn().unwrap();
+        drop(escribir);
+        // Si la tuviera el otro, esto no acabaria hasta que acabase el.
+        let antes = std::time::Instant::now();
+        assert_eq!(std::fs::File::from(leer).read(&mut [0]).unwrap(), 0);
+        assert!(antes.elapsed().as_secs() < 3);
+        otro.kill().unwrap();
+        otro.wait().unwrap();
     }
 }
